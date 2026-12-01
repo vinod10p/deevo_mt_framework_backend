@@ -150,6 +150,9 @@ One row per (staff membership, store) the member may log in to. `id`, `tenant_id
 | `rpt.report_saved_view` — tenant rows | shared | root | Add `deleted_at`. System rows stay `NULL` (D9) |
 | `rpt.report_definition` — tenant rows | shared | root | Add `deleted_at`. System rows stay `NULL` (D9) |
 | `audit.audit_log` | log | the acting session's unit; root when none | `NULL` only when `tenant_id` is `NULL` (platform actions, `CK_audit_log_tenant_bu`). Add `IX_audit_log_tenant_bu (tenant_id, business_unit_id, created_at)`. `login` rows also record `new_values.business_unit_id`. `CK_audit_log_action` has no switch action, so a store switch is `action = 'update'` on `auth.session` with `new_values.event = 'business_unit_switch'` and the old / new unit |
+| `crm.lookup` | shared | root | `UQ_lookup_tenant_bu_category_value` gains `business_unit_id` (store overrides later). Referenced by `(lookup_id, tenant_id)`: same tenant, any unit (`dev3_17`) |
+| `crm.account`, `crm.contact`, `crm.opportunity`, `crm.task`, `crm.lead` | owned | `MAIN` (decided Nov 30, 2026: all CRM records belong to a store) | Children point at their parent with `(parent_id, business_unit_id)` (`UQ_<table>_id_bu`), so contacts, opportunities, tasks and converted lead records stay in their parent's store. Add `CK_<table>_deleted` (`dev3_17`) |
+| `crm.note` | owned | the unit of the record it is on | `entity_id` is polymorphic, so no FK: the service copies the parent's unit (`dev3_17`) |
 
 ### 5.2 Tables that do **not** get `business_unit_id`
 
@@ -281,6 +284,7 @@ Run as one script per schema, in FK order, with `SET IDENTITY_INSERT` not needed
 | [`dev3_14_business_unit_admin.sql`](dev3_14_business_unit_admin.sql) | Permissions `api.tenant.business_unit.update` and `menu.admin_business_units.view`, granted to platform `tenant_admin`; menu item `ADMIN.BUSINESS_UNITS` ("Stores") | Applied; re-run it if `rbac_fix_05` is ever re-applied |
 | [`dev3_15_app_login_grants.sql`](dev3_15_app_login_grants.sql) | Grants `EXECUTE ON SCHEMA::rpt` to `deevo_app`, the restricted app login. dev3 had given it table rights but no EXECUTE, so every report and lookup failed with error 229 under that login (hidden locally, where `.env` connects as the owner). Narrower than dev2's database-wide EXECUTE; product schemas grant their own | Applied Nov 28; checked as `deevo_app`: report and lookup procedures run. The audit log stays append-only |
 | [`dev3_16_store_access.sql`](dev3_16_store_access.sql) | Creates `auth.tenant_user_business_unit` (§3b); fills each live staff membership's list from the stores where it held roles plus its default store; moves live tenants' store-held custom roles back to the root (log `auth.user_role_tenant_level_log`, undo SQL in the file). Stops first if a member holds different roles at different stores | Applied Nov 28: 5 list rows, 2 roles moved, 0 retired; rerun changes nothing; `deevo_app` checked |
+| [`dev3_17_crm_schema.sql`](dev3_17_crm_schema.sql) | Creates the `crm` schema with business units (§5.1) and copies dev2's rows: lookups to the root, everything else to `MAIN`, notes to their record's unit. Grants `deevo_app` table rights on `crm`. Skips rows of tenants not in dev3 (integration-test tenants created in dev2 after the copy). Units are looked up by `bu_type` / `MAIN`: dev3's ids do not follow the hash formula in `dev3_10`'s header | Applied Nov 30: 100 rows copied for `lg`, counts match dev2; 179 test-tenant rows skipped; rerun changes nothing; checked as `deevo_app`: CRM tables read / write and `rpt.usp_crm_*` run. Run with `sqlcmd -I` (filtered indexes need `QUOTED_IDENTIFIER ON`) |
 
 Not copied yet: the eight `email.*` `updated_at` triggers (with the email migration).
 
@@ -304,4 +308,4 @@ Not copied yet: the eight `email.*` `updated_at` triggers (with the email migrat
 | O9 | Migrated custom-role assignments held at root (prompt Q1) | ✅ Moved to the member's default store (D15, `dev3_12`); superseded by D18: back at the root (`dev3_16`) |
 | O10 | "All stores" at login or only through the switcher (prompt Q2) | ✅ Both, for tenant admins only (D17) |
 | O11 | Token claim name (prompt Q3) | ✅ `business_unit_id` |
-| O12 | Schemas not yet in dev3: `email`, `crm`, `flow`, `wf`, six DeevoFlow `auth.*` tables, and the eight `email.*` triggers | Migrate later; mailbox endpoints and CRM reports fail on dev3 until then |
+| O12 | Schemas not yet in dev3: `email`, `flow`, `wf`, six DeevoFlow `auth.*` tables, and the eight `email.*` triggers | Migrate later; mailbox endpoints fail on dev3 until then. `crm` done Nov 30 (`dev3_17`) |

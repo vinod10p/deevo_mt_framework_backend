@@ -58,15 +58,17 @@ Set `{ENV}` to `deevo_app_dev3`.
 
 **dev3 does not have everything dev2 has yet.** These are **not** in dev3:
 
-- the `email`, `crm`, `flow` and `wf` schemas;
+- the `email`, `flow` and `wf` schemas (`crm` was added Nov 30, 2026 by `dev3_17`, with
+  `business_unit_id`; its code changes are in `prompts/crm/BUSINESS_UNIT_DEEVO_CRM_PROMPT.md`
+  for `deevo_crm`);
 - the six DeevoFlow `auth.*` tables;
 - the eight `email.*` triggers.
 
 So on dev3:
 
 - Login, `/auth/me`, store switch, staff, roles, reports and nav work.
-- Anything in `deevo_api` that reads or writes those schemas fails: CRM screens, mailboxes,
-  workflow, and the CRM report procedures.
+- Anything in `deevo_api` that reads or writes those schemas fails: mailboxes and workflow.
+  CRM screens work once `deevo_crm` writes `business_unit_id`.
 
 **Before changing anything, list the `deevo_api` modules, routes and tests that touch those
 schemas, and report them.** The database migration for them is a separate task; do not create
