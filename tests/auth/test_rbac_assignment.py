@@ -26,7 +26,8 @@ from mtf.auth.services.rbac_assignment import (
 from mtf.auth.services.tenant_role import TenantRoleService
 from mtf.auth.services.user_role import UserRoleService
 from mtf.shared.deps import CurrentUser
-from mtf.tenant.services.business_unit_service import BusinessUnitService
+from mtf.tenant.models.business_unit import BusinessUnit
+from mtf.tenant.services.business_unit_service import AllowedUnits, BusinessUnitService
 from tests.conftest import TEST_BUSINESS_UNIT_ID as ROOT_ID
 from tests.tenant.conftest import TEST_TENANT_ID, TEST_USER_ID
 
@@ -360,16 +361,15 @@ def test_assign_role_audits() -> None:
     resolver = MagicMock()
     resolver.permission_codes.return_value = frozenset({"screen.lead.view"})
     svc = UserRoleService(db)
-    with patch.object(BusinessUnitService, "default_store_id", return_value=STORE_ID):
-        row = svc.create(
-            TEST_TENANT_ID,
-            TEST_USER_ID,
-            UserRoleCreate(role_id=role.id),
-            resolver=resolver,
-            actor=ACTOR,
-            created_by=TEST_USER_ID,
-        )
-    assert row.business_unit_id == STORE_ID  # a custom role lands at the default store
+    row = svc.create(
+        TEST_TENANT_ID,
+        TEST_USER_ID,
+        UserRoleCreate(role_id=role.id),
+        resolver=resolver,
+        actor=ACTOR,
+        created_by=TEST_USER_ID,
+    )
+    assert row.business_unit_id == ROOT_ID  # a role without a store applies in every store
     assert row.account_id is None
     assert row.user_scope == "tenant"
     [log] = _added(db, AuditLog)
@@ -377,59 +377,59 @@ def test_assign_role_audits() -> None:
     assert isinstance(_added(db, UserRole)[0], UserRole)
 
 
-# --- where an assignment is held (decision 10, step 8) ----------------------------------
+# --- where an assignment is held (decision 23, step 11) ----------------------------------
+
+OTHER_STORE_ID = "01HZYJZGXM0KV0K4T8Y9STORE2"
 
 
 def _unit_for(
-    role: Role,
     requested_id: str | None,
     *,
-    default_store: str | None = STORE_ID,
-    known_units: frozenset[str] = frozenset({ROOT_ID, STORE_ID}),
+    listed: frozenset[str] = frozenset({STORE_ID}),
+    known_units: frozenset[str] = frozenset({ROOT_ID, STORE_ID, OTHER_STORE_ID}),
 ) -> str:
+    def active(_tenant: str, unit_id: str) -> BusinessUnit | None:
+        if unit_id not in known_units:
+            return None
+        return BusinessUnit(id=unit_id, bu_type="root" if unit_id == ROOT_ID else "store")
+
     with (
-        patch.object(BusinessUnitService, "default_store_id", return_value=default_store),
+        patch.object(BusinessUnitService, "get_active", side_effect=active),
         patch.object(
             BusinessUnitService,
-            "get_active",
-            side_effect=lambda _tenant, unit_id: unit_id if unit_id in known_units else None,
+            "allowed_units_for_staff",
+            return_value=AllowedUnits.for_stores(ROOT_ID, listed),
         ),
     ):
         return UserRoleService(MagicMock())._assignment_unit(
-            TEST_TENANT_ID, TEST_USER_ID, role, requested_id
+            TEST_TENANT_ID, TEST_USER_ID, requested_id
         )
 
 
 @pytest.mark.parametrize(
-    ("tenant_wide", "requested", "expected"),
+    ("requested", "expected"),
     [
-        (True, None, ROOT_ID),  # tenant-wide roles default to every store
-        (False, None, STORE_ID),  # custom roles default to the user's default store
-        (False, STORE_ID, STORE_ID),
-        (True, STORE_ID, STORE_ID),
-        (True, ROOT_ID, ROOT_ID),
+        (None, ROOT_ID),  # no store: held at the root, every store the member can use
+        (ROOT_ID, ROOT_ID),
+        (STORE_ID, STORE_ID),  # a listed store narrows it to that store
     ],
 )
-def test_assignment_unit(tenant_wide: bool, requested: str | None, expected: str) -> None:
-    assert _unit_for(_role(is_tenant_wide=tenant_wide), requested) == expected
+def test_assignment_unit(requested: str | None, expected: str) -> None:
+    assert _unit_for(requested) == expected
 
 
-@pytest.mark.parametrize(
-    ("requested", "default_store"),
-    [(ROOT_ID, STORE_ID), (None, None)],
-    ids=["root-named", "no-default-store"],
-)
-def test_custom_role_at_root_is_refused(requested: str | None, default_store: str | None) -> None:
+def test_store_the_member_cannot_use_is_refused() -> None:
     with pytest.raises(HTTPException) as exc_info:
-        _unit_for(_role(is_tenant_wide=False), requested, default_store=default_store)
+        _unit_for(OTHER_STORE_ID)
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == {
-        "code": "AUTH_ROLE_CONFLICT", "message": "This role can only be assigned to a store",
+        "code": "AUTH_USER_ROLE_CONFLICT",
+        "message": "The staff member has no access to this store",
     }
 
 
 def test_unit_of_another_tenant_is_not_found() -> None:
     with pytest.raises(HTTPException) as exc_info:
-        _unit_for(_role(), "01HZYJZGXM0KV0K4T8Y9OTHER1")
+        _unit_for("01HZYJZGXM0KV0K4T8Y9OTHER1")
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail["code"] == "TENANT_BUSINESS_UNIT_NOT_FOUND"

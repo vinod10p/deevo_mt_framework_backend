@@ -24,8 +24,8 @@ class TenantUser(StandardColumnsMixin, Base):
     """Links an ``auth.app_user`` (``user_scope = tenant``) to a tenant.
 
     Membership is tenant-wide, so ``business_unit_id`` is the tenant's root unit.
-    Which stores the user may work in comes from ``auth.user_role``;
-    ``default_business_unit_id`` is the store used for members without any role.
+    The stores the user may work in are listed in ``auth.tenant_user_business_unit``
+    (tenant admins reach every store); ``default_business_unit_id`` is one of them.
     """
 
     __tablename__ = "tenant_user"

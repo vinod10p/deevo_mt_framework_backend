@@ -1,20 +1,21 @@
 # Business Units: Database Design and Migration to deevo_app_dev3
 
-Nov 25, 2026 · @vinod · Status: **built on `deevo_app_dev3` (backend)** — updated Nov 27, 2026
+Nov 25, 2026 · @vinod · Status: **built on `deevo_app_dev3` (backend)** — updated Nov 28, 2026 (step 11)
 
 A tenant (one company, e.g. *London Jeweler*) can now have many **business units** (its stores, warehouse, workshop, online shop). The tenant stays the isolation boundary between companies; the business unit labels and filters data *inside* a company. This document covers the design, every table change, and the plan to build a new database `deevo_app_dev3` and copy the data from `deevo_app_dev2`.
 
 Related: [`rbac_database_design.md`](rbac_database_design.md) (roles and permissions), [`../docs/architecture.md`](../docs/architecture.md) (one schema per module), [`../prompts/tenant/BUSINESS_UNIT_BACKEND_PROMPT.md`](../prompts/tenant/BUSINESS_UNIT_BACKEND_PROMPT.md) (login and store-switch decisions, steps 0–9), [`../prompts/tenant/BUSINESS_UNIT_FRONTEND_PROMPT.md`](../prompts/tenant/BUSINESS_UNIT_FRONTEND_PROMPT.md) (React contract).
 
-## 0. Status (Nov 27, 2026)
+## 0. Status (Nov 28, 2026)
 
 | Area | State |
 |---|---|
 | `deevo_app_dev3` | Built and loaded; the backend's `.env` points at it. `deevo_app_dev2` is untouched (rollback) |
-| Database scripts | `dev3_10` default units, `dev3_11` report procedures, `dev3_12` custom roles moved to stores, `dev3_13` integrity triggers (§8) |
-| Backend (branch `dev/bu`) | Login with a typed store, store switch, store re-check on refresh, store-aware permissions, `/auth/me` store fields, role assignment at a store (§7) |
-| Tests on dev3 | Integration suite: 166 passed, 0 failed; the only skips are 8 saved-view tests that need an empty saved-view table |
-| Not built yet | `TenantBUMixin` read filter, business unit admin API, `max_business_units` enforcement, store filters on reports, store-owned (inventory) tables, `email` / `crm` / `flow` / `wf` schemas in dev3 (§9) |
+| Database scripts | `dev3_10` default units, `dev3_11` report procedures, `dev3_12` custom roles moved to stores, `dev3_13` integrity triggers, `dev3_14` store admin permissions and menu, `dev3_15` EXECUTE on `rpt` for the app login, `dev3_16` staff store lists (§8) |
+| Backend (branch `dev/bu`) | Login with a typed store, store switch, store re-check on refresh, store-aware permissions, `/auth/me` store fields, role assignment at a store, store admin (add / edit / deactivate) and a default store on the staff form (§7) |
+| Tests on dev3 | Integration suite (Nov 28, after step 10 and `dev3_15`): 177 passed, 0 failed; the only skips are 8 saved-view tests that need an empty saved-view table |
+| Store access (step 11) | Built Nov 28: an explicit store list per staff member (`auth.tenant_user_business_unit`, §3b), roles held at the root and applied in every store the member can use, tenant admins in every store automatically (D16–D18, `dev3_16`) |
+| Not built yet | `TenantBUMixin` read filter, store filters on reports, store-owned product tables, the `email` schema and the host's own schemas in dev3 (§9) |
 
 Where the build differs from the Nov 25 draft, the sections below say so and D10–D15 record why.
 
@@ -39,6 +40,9 @@ Where the build differs from the Nov 25 draft, the sections below say so and D10
 | D13 | The session row is the source of truth for the current unit. The token's `business_unit_id` claim is informational. Switching store issues a new access **and** refresh token; refresh re-checks the store and ends the session if it is closed or no longer allowed | The server never trusts a client-supplied unit |
 | D14 | A custom role assigned without a store goes to the user's **default store**; the root is reserved for tenant-wide roles (only platform `tenant_admin` today) | Today's Role Admin screen keeps working, and "all stores" stays reserved for roles meant for it |
 | D15 | Migrated custom-role assignments moved from root to the member's default store (`dev3_12`, option B of open item Q1) | A new store must not silently inherit old "all stores" access |
+| D16 | **Store access is an explicit list per staff member** (`auth.tenant_user_business_unit`), apart from roles. It decides login, switch and refresh; the default store is one of the list. Removing a store ends the member's sessions there at once | The frontend manages *where* someone works and *what* they can do separately (Nov 28, 2026). Replaces D12 |
+| D17 | **Tenant admins** (a live tenant-wide role at the root) reach every active store, including new ones, with no list rows, and are the only users who may open "All stores" | An admin who adds a store can use it at once |
+| D18 | **Roles are tenant-level by default:** an assignment without a store is held at the root and applies in every store the member can use. A store-specific assignment stays possible; its store must be in the member's list. Reverses D14 and D15 (`dev3_16`) | One role list per user; different roles per store remains possible later (prompt Q6) |
 
 ---
 
@@ -90,11 +94,17 @@ Single-store tenant =  ROOT + MAIN (store picker hidden)
 | `IX_business_unit_tenant_sort` | `(tenant_id, sort_order)` — store lists and "first store" lookups |
 | `FK_business_unit_parent` | `(parent_id, tenant_id)` → `(id, tenant_id)` — parent is always in the same tenant |
 
-Root cannot be soft-deleted: to be enforced by the business unit admin API, which is not built yet (no code path deletes units today).
+Units are never deleted, only deactivated; the root cannot be deactivated (business unit admin API, prompt step 10).
 
 **Model:** `mtf/tenant/models/business_unit.py` (`BusinessUnit`, `BU_TYPE_ROOT`, `BU_TYPE_STORE`). Onboarding (`TenantService.create_tenant`) creates the root (`COMPANY`, `sort_order` 0) and `MAIN` (`sort_order` 1) in the same transaction (`mtf/tenant/business_units.py`).
 
 **Levels:** start with two (root → units). `parent_id` allows regions later (root → region → store); the visibility lookup then needs the ancestor list (see open item O2).
+
+### 3b. Store access: `auth.tenant_user_business_unit` (step 11, D16–D18)
+
+One row per (staff membership, store) the member may log in to. `id`, `tenant_id`, `business_unit_id`, `tenant_user_id` (FK `auth.tenant_user`), the standard columns and `CK_tenant_user_business_unit_deleted`; composite FK `(business_unit_id, tenant_id)` → `tenant.business_unit`; `UQ_tenant_user_business_unit (tenant_user_id, business_unit_id) WHERE is_deleted = 0`; `IX_tenant_user_business_unit_unit (tenant_id, business_unit_id)`. Stores only, never the root. Tenant admins need no rows. `deevo_app` uses it through its schema-level rights on `auth`.
+
+**Model:** `mtf/auth/models/tenant_user_business_unit.py`. Rules: `BusinessUnitService.allowed_units_for_staff` (read) and `mtf/auth/services/store_access.py` (validate, replace, end sessions).
 
 ---
 
@@ -132,7 +142,7 @@ Root cannot be soft-deleted: to be enforced by the business unit admin API, whic
 | `auth.tenant_user` (staff membership) | shared | root | Add `default_business_unit_id` (FK, unit picked at login). Add `deleted_at`. Drop `invite_token` (see 5.3) |
 | `auth.tenant_account_user` (portal membership) | shared | root | Add `deleted_at` |
 | `auth.role` — tenant rows | shared | root | Add `is_tenant_wide bit NOT NULL DEFAULT 0`: only these roles may be assigned at root. Platform rows keep `tenant_id`/`business_unit_id` `NULL` (D9). Only platform `tenant_admin` is tenant-wide; tenants cannot set the flag yet |
-| `auth.user_role` | shared | root at migration; then custom roles moved to the default store (`dev3_12`, D15) | `UQ_user_role` is `(tenant_id, user_id, account_id, business_unit_id, role_id) WHERE is_deleted = 0`, so one role can be held at two stores. Root only for `is_tenant_wide` roles (service rule, D14). Portal rows stay at root |
+| `auth.user_role` | shared | root (D18): custom roles moved to stores by `dev3_12`, back to the root by `dev3_16` | `UQ_user_role` is `(tenant_id, user_id, account_id, business_unit_id, role_id) WHERE is_deleted = 0`. A role without a store is held at the root and applies in every store the member can use; a store-specific row needs that store in the member's list (service rule). Portal rows stay at root |
 | `auth.role_report` | shared | root | `UQ_role_report` gains `business_unit_id` |
 | `auth.session` | — (current context) | **not copied** (users sign in again) | `business_unit_id` = the store typed at login (D10) or switched to; root for portal sessions; `NULL` for system sessions (`CK_session_tenant_bu`). Add `deleted_at` |
 | `txn.screen_field_config` | shared | root | `UQ_screen_field_config_tenant_id_field_id` gains `business_unit_id` (store overrides later) |
@@ -145,7 +155,7 @@ Root cannot be soft-deleted: to be enforced by the business unit admin API, whic
 
 | Table | Why |
 |---|---|
-| `tenant.tenant` | It *is* the tenant. Gains `max_business_units int NOT NULL DEFAULT 1` (stores only, root not counted) and `deleted_at` |
+| `tenant.tenant` | It *is* the tenant. Gains `max_business_units int NOT NULL DEFAULT 1` (stores only, root not counted) and `deleted_at`. **Not enforced yet** (decided Nov 28, 2026; revisit with billing plans) |
 | `auth.app_user` | Global login identity, not tenant data |
 | `auth.permission`, `auth.role_permission`, `auth.default_role_report` | Platform catalog / grants. `role_permission` of a tenant role inherits from its role |
 | Definition child tables: `rpt.report_column`, `rpt.report_criteria`, `rpt.report_action`, `rpt.report_action_param`, `txn.screen`, `txn.screen_section`, `txn.screen_field`, `txn.lookup`, `txn.lookup_column`, `nav.menu_module`, `nav.screen`, `nav.menu_item` | Platform metadata; tenant-owned children inherit tenancy from the parent (see open item O3) |
@@ -199,7 +209,7 @@ Login, refresh, switch and `/auth/me` all return `multi_store: bool` (more than 
 | `POST/DELETE /tenant/users/{id}/roles` | Optional `business_unit_id`; root only for tenant-wide roles (`409 AUTH_ROLE_CONFLICT`); unknown unit `404`; revoke at one store with `?business_unit_id=` (D14) | ✅ |
 | `mtf/audit` | Writes `business_unit_id`; store switch audited as `update` + event (§5.1) | ✅ |
 | `mtf/shared/database.py` | `TenantBUMixin` with `__bu_kind__ = "shared" \| "owned"`; base repository applies the read filter (§4.3) and stamps `tenant_id`/`business_unit_id` on insert | ⏳ |
-| `mtf/tenant` business unit admin | API to list / create / rename / deactivate units; root cannot be deleted; enforce `max_business_units` | ⏳ |
+| `mtf/tenant` business unit admin | `BusinessUnitAdminService` + `/tenant/business-units` (staff with `api.tenant.business_unit.update`) and `/tenant/{tenant_id}/business-units` (system): list / add / edit / deactivate / reactivate; the root keeps all but its name; the last active store and stores that are someone's default can't be deactivated; codes upper-case and unique per tenant. Default store on the staff create / edit forms. No store limit (decision 18) | ✅ |
 | `mtf/rpt` | Store filter on reports; "All stores" only for root-role users | ⏳ |
 | Role Admin | Let tenants mark custom roles tenant-wide (`is_tenant_wide` on role create / update) | ⏳ (not decided) |
 | Tests | Unit tests for every rule above; live dev3 tests: `tests/auth/test_login_store_integration.py`, `test_store_permissions_integration.py`, `test_store_switch_integration.py`, `test_store_role_assignment_integration.py`, `tests/tenant/test_business_unit_service_integration.py`; shared helpers `tests/staff_login.py`, `tests/business_unit_fixtures.py` | ✅ |
@@ -207,7 +217,7 @@ Login, refresh, switch and `/auth/me` all return `multi_store: bool` (more than 
 **Tasks for other repos** (not done here):
 - **Inventory** (`inventory.*`): stock tables owned per store; transfer-out / transfer-in documents; serialised items carry `current_bu_id`.
 - **Email** (`email.mailbox`, `email.mailbox_credential`): add `business_unit_id` (root, or a store's own mailbox).
-- **Frontend** (`deevoflow_react`): contract written in [`BUSINESS_UNIT_FRONTEND_PROMPT.md`](../prompts/tenant/BUSINESS_UNIT_FRONTEND_PROMPT.md) — typed Store field remembered per device, header switcher, store-aware role assignment. `deevo_admin`: business unit admin screen once the API exists.
+- **Frontend** (React app): contract written in [`BUSINESS_UNIT_FRONTEND_PROMPT.md`](../prompts/tenant/BUSINESS_UNIT_FRONTEND_PROMPT.md) — typed Store field remembered per device, header switcher, store-aware role assignment. `deevo_admin`: business unit admin screen once the API exists.
 
 ---
 
@@ -268,11 +278,14 @@ Run as one script per schema, in FK order, with `SET IDENTITY_INSERT` not needed
 | [`dev3_11_rpt_procedures.sql`](dev3_11_rpt_procedures.sql) | Copies the 38 `rpt.usp_*` procedures and `rpt.TR_report_definition_scope_guard` from dev2 (`CREATE OR ALTER`) | All compile; the CRM ones fail at run time until the `crm` schema is migrated |
 | [`dev3_12_move_custom_roles_to_store.sql`](dev3_12_move_custom_roles_to_store.sql) | Moves live staff assignments of non-tenant-wide roles from root to the member's default store, else `MAIN`; logs each change in `auth.user_role_store_move_log` (undo SQL in the file) | 30 moved, 0 retired, 0 left at root; portal and `tenant_admin` rows untouched |
 | [`dev3_13_integrity_triggers.sql`](dev3_13_integrity_triggers.sql) | Copies `auth.TR_user_role_integrity`, `TR_role_report_integrity`, `TR_default_role_report_integrity`, `TR_role_tenant_immutable`, `tenant.TR_tenant_setting_rbac_screens_one_way` | All five live; no business-unit change needed (the composite FK keeps each row's unit in its tenant) |
+| [`dev3_14_business_unit_admin.sql`](dev3_14_business_unit_admin.sql) | Permissions `api.tenant.business_unit.update` and `menu.admin_business_units.view`, granted to platform `tenant_admin`; menu item `ADMIN.BUSINESS_UNITS` ("Stores") | Applied; re-run it if `rbac_fix_05` is ever re-applied |
+| [`dev3_15_app_login_grants.sql`](dev3_15_app_login_grants.sql) | Grants `EXECUTE ON SCHEMA::rpt` to `deevo_app`, the restricted app login. dev3 had given it table rights but no EXECUTE, so every report and lookup failed with error 229 under that login (hidden locally, where `.env` connects as the owner). Narrower than dev2's database-wide EXECUTE; product schemas grant their own | Applied Nov 28; checked as `deevo_app`: report and lookup procedures run. The audit log stays append-only |
+| [`dev3_16_store_access.sql`](dev3_16_store_access.sql) | Creates `auth.tenant_user_business_unit` (§3b); fills each live staff membership's list from the stores where it held roles plus its default store; moves live tenants' store-held custom roles back to the root (log `auth.user_role_tenant_level_log`, undo SQL in the file). Stops first if a member holds different roles at different stores | Applied Nov 28: 5 list rows, 2 roles moved, 0 retired; rerun changes nothing; `deevo_app` checked |
 
 Not copied yet: the eight `email.*` `updated_at` triggers (with the email migration).
 
 ### Step 5 — switch the app
-✅ Done. The backend's `.env` points at `deevo_app_dev3`; the integration suite passes there (166 passed, 0 failed). Tests that re-apply old dev2 scripts (`rbac_fix_*`, seeds, backfill) are excluded from dev3 runs. Keep dev2 read-only until dev3 is accepted.
+✅ Done. The backend's `.env` points at `deevo_app_dev3`; the integration suite passes there (177 passed, 0 failed, Nov 28). Tests that re-apply old dev2 scripts (`rbac_fix_*`, seeds, backfill) are excluded from dev3 runs. Keep dev2 read-only until dev3 is accepted. Any deployment that connects as `deevo_app` needs `dev3_15` first.
 
 ---
 
@@ -288,7 +301,7 @@ Not copied yet: the eight `email.*` `updated_at` triggers (with the email migrat
 | O6 | Which roles are `is_tenant_wide`? | ✅ Platform `tenant_admin` only. Open: should tenants be able to mark custom roles tenant-wide? (prompt Q4) |
 | O7 | Allowed `auth_provider` values | `local`, `google`, `microsoft` — confirm |
 | O8 | When do `tenant_user.role` / `tenant_account_user.role` go? | After `session.py` and `tenant_account_portal.py` read roles from `user_role` |
-| O9 | Migrated custom-role assignments held at root (prompt Q1) | ✅ Moved to the member's default store (D15, `dev3_12`) |
-| O10 | "All stores" at login or only through the switcher (prompt Q2) | ✅ Both, for root-role users |
+| O9 | Migrated custom-role assignments held at root (prompt Q1) | ✅ Moved to the member's default store (D15, `dev3_12`); superseded by D18: back at the root (`dev3_16`) |
+| O10 | "All stores" at login or only through the switcher (prompt Q2) | ✅ Both, for tenant admins only (D17) |
 | O11 | Token claim name (prompt Q3) | ✅ `business_unit_id` |
 | O12 | Schemas not yet in dev3: `email`, `crm`, `flow`, `wf`, six DeevoFlow `auth.*` tables, and the eight `email.*` triggers | Migrate later; mailbox endpoints and CRM reports fail on dev3 until then |

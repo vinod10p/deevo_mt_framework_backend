@@ -10,4 +10,4 @@ Membership is now **`admin` | `member` only** (`sql/rbac_fix_05_admin_member_onl
 - The `default_member_role_enabled` column remains in the schema for history but is **ignored** by dual-write; the HTTP switch was removed from tenant Role Admin routes
 
 See [`ROLE_ADMIN_FRONTEND_PROMPT.md`](ROLE_ADMIN_FRONTEND_PROMPT.md) and
-[`DEEVOFLOW_TENANT_ROLE_ADMIN.md`](DEEVOFLOW_TENANT_ROLE_ADMIN.md) for the current model.
+[`../../docs/framework_guide.md`](../../docs/framework_guide.md) §6 for the current model.

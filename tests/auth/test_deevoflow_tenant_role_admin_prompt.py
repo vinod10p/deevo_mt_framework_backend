@@ -1,4 +1,4 @@
-"""prompts/auth/DEEVOFLOW_TENANT_ROLE_ADMIN.md — static contract checks (no database)."""
+"""prompts/hosts/deevoflow/DEEVOFLOW_TENANT_ROLE_ADMIN.md — static contract checks (no database)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ from pathlib import Path
 PROMPT_PATH = (
     Path(__file__).resolve().parents[2]
     / "prompts"
-    / "auth"
+    / "hosts"
+    / "deevoflow"
     / "DEEVOFLOW_TENANT_ROLE_ADMIN.md"
 )
 

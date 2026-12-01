@@ -7,7 +7,7 @@ needed — the catalog, criteria panel, grid, lookups, and saved views are all d
 insert.
 
 Background: `prompts/rpt/REPORT_API_PROMPT.md` ("Stored procedure contract"),
-`docs/rpt_schema_v5.sql` (DDL), `docs/rpt_seed_sample_report.sql` (five working examples).
+`sql/rpt_schema_v5.sql` (DDL), `sql/rpt_seed_sample_report.sql` (five working examples).
 
 ---
 
@@ -53,7 +53,7 @@ active `report_column` names; encodes each value by `report_column.data_type`.
   to that tenant, `tenant_id` set; a tenant report with the same `report_key` as a system report
   replaces it for that tenant.
 - **Where the script lives.** Framework-level reports over `auth` / `tenant` tables:
-  `docs/rpt_seed_sample_report.sql` (or a new `docs/rpt_seed_<name>.sql`). Product reports (CRM,
+  `sql/rpt_seed_sample_report.sql` (or a new `sql/rpt_seed_<name>.sql`). Product reports (orders,
   invoices, …): the product repo, e.g. `sql/rpt_<product>_reports.sql`.
 - **Proc schema.** Put procs in `rpt`. `GRANT EXECUTE ON SCHEMA::rpt TO deevo_app` (in the sample
   seed) already covers them. A proc in another schema needs its own
@@ -69,8 +69,8 @@ active `report_column` names; encodes each value by `report_column.data_type`.
   | report_criteria | `01JRPTEXMCR000000000000101` |
   | report_saved_view | `01JRPTEXMSV000000000000101` |
 
-  Existing prefixes: `01JRPTMTF` (framework samples), `01JRPTDVF` (DeevoFlow). Pick a new app code
-  per script. Real ULIDs (`uv run python -c "from ulid import ULID; print(ULID())"`) also work.
+  Existing prefixes: `01JRPTMTF` (framework samples); hosts use their own (one is taken: `01JRPTDVF`).
+  Pick a new app code per script. Real ULIDs (`uv run python -c "from ulid import ULID; print(ULID())"`) also work.
 
 ---
 

@@ -70,7 +70,29 @@ lsof -nP -iTCP:8000 -sTCP:LISTEN
 | Single file | `uv run pytest tests/tenant/test_tenant_api_integration.py -v` |
 | Lint | `uv run ruff check mtf tests main.py` |
 
-Integration tests require live SQL Server credentials in `.env` (`DEEVO_MSSQL_*`).
+Integration tests require live SQL Server credentials in `.env` (`DEEVO_MSSQL_*`). The
+reference database is **`deevo_app_dev3`** (`DEEVO_MSSQL_DATABASE`); never point tests at dev2.
+
+**Full run on dev3** (about 45 minutes; run it in the background). Six tests re-apply old dev2
+SQL scripts that change data, so leave them out:
+
+```bash
+uv run pytest -m integration -rsfE --tb=short \
+  --ignore=tests/tenant/test_admin_member_model_integration.py \
+  --ignore=tests/auth/test_rbac_backfill_integration.py \
+  --ignore=tests/auth/test_rbac_fix_04_integration.py \
+  --ignore=tests/auth/test_rbac_seed_integration.py \
+  --ignore=tests/auth/test_rbac_tenant_catalog_seed_integration.py \
+  --ignore=tests/auth/test_rbac_screens_flag_integration.py
+```
+
+The 8 saved-view write tests skip by design while `rpt.report_saved_view` has live rows.
+
+**Which login.** Local `.env` usually connects as the owner (`deevo`), which hides missing
+grants. The app login in production is `deevo_app` (see the `mtf-schema-change` skill, step 2).
+A test that switches to it with `EXECUTE AS USER = 'deevo_app'` must run `REVERT` and then
+discard the connection — a rollback does not undo `EXECUTE AS`, and a leaked connection makes
+later tests fail with "EXECUTE permission was denied".
 
 Skip integration without env flag on each run:
 
@@ -98,9 +120,16 @@ def _skip_if_disabled() -> None:
         pytest.skip("DEEVO_SKIP_DB_TESTS is set")
 ```
 
-## Integration test auth stub
+## Integration test auth
 
-Many integration tests override `get_current_user` to act as seed system user `01HYSTEM00000000000000000`. See `tests/tenant/conftest.py` and `tests/auth/conftest.py`.
+- **Staff:** log in through the real route with `tests/staff_login.py` (`login_staff`,
+  `staff_headers`). Staff logins must send `business_unit_code` (default `MAIN`). Never build
+  tokens by hand.
+- **System user:** many tests override `get_current_user` to act as seed system user
+  `01HYSTEM00000000000000000`. See `tests/tenant/conftest.py` and `tests/auth/conftest.py`.
+- **Clean-up:** test tenants are soft-deleted in the database with
+  `tests/cleanup.soft_delete_tenants`.
+- The login throttle is reset before each test by `tests/conftest.py`.
 
 ## Verify DB connectivity
 
@@ -112,13 +141,14 @@ uv run pytest tests/shared/test_database_connection.py -m integration -v
 
 ```bash
 curl http://localhost:8000/health
-# Login (adjust email/password):
+# Staff login (adjust values): tenant staff must send the store code.
 curl -X POST http://localhost:8000/api/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email":"admin@example.com","password":"your_password"}'
+  -d '{"email":"admin@example.com","password":"your_password","tenant_id":"<tenant id>","business_unit_code":"MAIN"}'
 ```
 
 ## Docs pointer
 
 - Rules: [docs/CONVENTIONS.md](../../../docs/CONVENTIONS.md)
 - Scope / current step: [docs/PROJECT_CONTEXT.md](../../../docs/PROJECT_CONTEXT.md)
+- Using the framework from a host app: [docs/framework_guide.md](../../../docs/framework_guide.md)

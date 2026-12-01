@@ -1,7 +1,8 @@
-"""Live SQL Server — assigning a role at a store (product decision 10, step 8).
+"""Live SQL Server — where a role assignment is held (decision 23, steps 8 and 11).
 
-The ``staff`` tenant's admin assigns a custom role to a new member at MAYFAIR and
-KNIGHTSBRIDGE. The role grants ``menu.admin_users.view``, which the admin holds, so the
+The ``staff`` tenant's admin gives a new member the stores MAYFAIR and KNIGHTSBRIDGE (besides
+MAIN) and assigns them a custom role: without a store (held at the root, the normal case) or
+at one of their stores. The role grants ``menu.admin_users.view``, which the admin holds, so the
 no-escalation rule allows it.
 """
 
@@ -14,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from mtf.shared.database import SessionLocal
 from mtf.tenant.business_units import root_unit_id
-from tests.business_unit_fixtures import add_stores
+from tests.business_unit_fixtures import add_stores, set_store_access
 from tests.cleanup import soft_delete_users
 from tests.staff_login import staff_headers
 from tests.tenant.rbac_fixtures import create_member, custom_role
@@ -29,6 +30,7 @@ def world(client: TestClient, staff: dict) -> Iterator[dict]:
     headers = staff_headers(client, staff["email"], staff["tenant_id"])
     member_id, member_email = create_member(client, headers)
     stores = add_stores(staff["tenant_id"], "MAYFAIR", "KNIGHTSBRIDGE")
+    set_store_access(staff["tenant_id"], member_id, *stores.values())
     with SessionLocal() as db:
         stores["COMPANY"] = root_unit_id(db, staff["tenant_id"])
     role = custom_role(client, headers, "store_clerk", [PERMISSION])
@@ -89,20 +91,22 @@ def test_one_role_held_at_two_stores_and_revoked_at_one(client: TestClient, worl
     assert _held_at(client, world) == {"KNIGHTSBRIDGE"}
 
 
-def test_custom_role_without_a_store_lands_at_the_default_store(
+def test_custom_role_without_a_store_is_held_at_the_root(
     client: TestClient, world: dict
 ) -> None:
     r = _assign(client, world)
     assert r.status_code == 201, r.text
-    assert _held_at(client, world) == {"MAIN"}
+    assert _held_at(client, world) == {"COMPANY"}
+
+    r = client.delete(f"{_roles_url(world)}/{world['role_id']}", headers=world["headers"])
+    assert r.status_code == 204, r.text
+    assert _held_at(client, world) == set()
 
 
-def test_custom_role_cannot_be_held_at_the_root(client: TestClient, world: dict) -> None:
+def test_naming_the_root_is_the_same_as_no_store(client: TestClient, world: dict) -> None:
     r = _assign(client, world, "COMPANY")
-    assert r.status_code == 409
-    assert r.json()["detail"] == {
-        "code": "AUTH_ROLE_CONFLICT", "message": "This role can only be assigned to a store",
-    }
+    assert r.status_code == 201, r.text
+    assert _held_at(client, world) == {"COMPANY"}
 
 
 def test_unknown_store_is_not_found(client: TestClient, world: dict) -> None:

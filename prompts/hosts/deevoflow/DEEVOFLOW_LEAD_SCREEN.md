@@ -8,9 +8,9 @@ Governing design (read-only, sibling repo):
 
 - `../deevo_mt_framework_backend/prompts/txn/Deevolight_Generic_Transaction_Screens_V2_Architecture.pdf`
 - `../deevo_mt_framework_backend/prompts/txn/Deevolight_Generic_Transaction_Screens_Backend_API_Design_FINAL.pdf`
-- `../deevo_mt_framework_backend/docs/txn_schema_v2.sql`
+- `../deevo_mt_framework_backend/sql/txn_schema_v2.sql`
 - Live APIs already in MTF: `GET /api/screens/{screen_key}`, `require_screen_permission(screen_key, operation)` (RBAC `screen.lead.*` when `rbac.screens=on`, else `txn.screen_permission` — not both-must-pass)
-- React contract (separate frontend workspace): [TRANSACTION_FRONTEND_PROMPT.md](TRANSACTION_FRONTEND_PROMPT.md)
+- React contract (separate frontend workspace): [TRANSACTION_FRONTEND_PROMPT.md](../../txn/TRANSACTION_FRONTEND_PROMPT.md)
 
 This repo’s rules win on layering, commits, error codes, and URL prefix (`docs/CONVENTIONS.md` in `deevoflow_backend`).
 
@@ -26,7 +26,7 @@ This repo’s rules win on layering, commits, error codes, and URL prefix (`docs
 6. **Converted leads** on the new endpoints: GET works with `can_edit`/`can_delete` false; PATCH and DELETE return **403 `CRM_LEAD_FORBIDDEN`**.
 7. **PATCH semantics** on the new endpoint: omitted key = no change; explicit `null` = clear the field; `null` on a required field = 422.
 
-**Deployment prerequisite.** `mtf.txn` is on the framework’s `feature/txn` branch. The Azure deploy vendors the framework from `main`, so before deevoflow ships with the `txn` router mounted: merge `feature/txn` → `main`, bump the framework version (date scheme, e.g. `2026.10.12`), run `uv lock` here, and apply `docs/txn_schema_v2.sql` to Azure SQL. Otherwise Azure fails at startup with `No module named 'mtf.txn'`.
+**Deployment prerequisite.** `mtf.txn` is on the framework’s `feature/txn` branch. The Azure deploy vendors the framework from `main`, so before deevoflow ships with the `txn` router mounted: merge `feature/txn` → `main`, bump the framework version (date scheme, e.g. `2026.10.12`), run `uv lock` here, and apply `sql/txn_schema_v2.sql` to Azure SQL. Otherwise Azure fails at startup with `No module named 'mtf.txn'`.
 
 ---
 
@@ -299,7 +299,7 @@ Screen key `"lead"` is a **DeevoFlow constant**, not something MTF knows. Do not
 ## First user message to start (Step 0)
 
 ```text
-Read prompts/txn/DEEVOFLOW_LEAD_SCREEN.md in this repo, including the
+Read prompts/hosts/deevoflow/DEEVOFLOW_LEAD_SCREEN.md in this repo, including the
 "Product decisions (2026-10-12)" section, which is settled.
 
 Workspace is deevoflow_backend. Do not modify mtf source.

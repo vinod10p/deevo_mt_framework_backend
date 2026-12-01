@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 # CK_tenant_user_role in database: admin | member
 TenantUserRole = Literal["admin", "member"]
+StoreId = Annotated[str, Field(min_length=26, max_length=26)]
 
 
 class TenantMembershipCreate(BaseModel):
@@ -17,6 +18,11 @@ class TenantMembershipCreate(BaseModel):
     tenant_id: Annotated[str, Field(max_length=26)]
     user_id: Annotated[str, Field(max_length=26)]
     role: TenantUserRole
+    #: Store the member starts at (an active store). Omitted: the tenant's first store.
+    default_business_unit_id: Annotated[str | None, Field(min_length=26, max_length=26)] = None
+    #: Stores the member may use (active stores; the default among them). Omitted: the
+    #: default store only. Ignored for access by tenant admins, who reach every store.
+    business_unit_ids: list[StoreId] | None = None
 
     invited_at: datetime | None = None
     invited_by: Annotated[str | None, Field(max_length=26)] = None
@@ -31,6 +37,9 @@ class TenantMembershipUpdate(BaseModel):
     row_version: bytes
 
     role: TenantUserRole | None = None
+    default_business_unit_id: Annotated[str | None, Field(min_length=26, max_length=26)] = None
+    #: Sent: replaces the member's stores. Omitted: unchanged.
+    business_unit_ids: list[StoreId] | None = None
 
     invited_at: datetime | None = None
     invited_by: Annotated[str | None, Field(max_length=26)] = None

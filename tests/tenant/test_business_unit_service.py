@@ -1,8 +1,8 @@
-"""Business unit access rules (decision 7) and login-store errors (decision 6) — no database."""
+"""Store access rules (decisions 21–22) and login-store errors (decision 6) — no database."""
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -22,102 +22,102 @@ ALL_UNITS = (ROOT, MAIN, MAYFAIR, KNIGHTSBRIDGE)
 EVERY_CODE = {unit.code for unit in ALL_UNITS}
 
 
-def _open_units(unit_ids: set[str]) -> set[str]:
-    allowed = AllowedUnits.from_unit_ids(ROOT.id, unit_ids)
+def _open_codes(allowed: AllowedUnits) -> set[str]:
     return {unit.code for unit in ALL_UNITS if allowed.allows(unit)}
 
 
+def test_tenant_admin_reaches_every_store_and_all_stores() -> None:
+    assert _open_codes(AllowedUnits.for_admin(ROOT.id)) == EVERY_CODE
+
+
 @pytest.mark.parametrize(
-    ("role_units", "expected"),
+    ("listed", "expected"),
     [
-        pytest.param({ROOT.id}, EVERY_CODE, id="root-role"),
-        pytest.param({MAYFAIR.id}, {"MAYFAIR"}, id="one-store-role"),
+        pytest.param({MAYFAIR.id}, {"MAYFAIR"}, id="one-store"),
         pytest.param({MAYFAIR.id, KNIGHTSBRIDGE.id}, {"MAYFAIR", "KNIGHTSBRIDGE"}, id="two-stores"),
-        pytest.param({ROOT.id, MAYFAIR.id}, EVERY_CODE, id="root-and-store"),
-        pytest.param(set(), set(), id="nothing"),
+        pytest.param(set(), set(), id="no-stores"),
     ],
 )
-def test_decision_7_units_open_to_each_kind_of_user(
-    role_units: set[str], expected: set[str]
-) -> None:
-    assert _open_units(role_units) == expected
+def test_member_reaches_only_listed_stores(listed: set[str], expected: set[str]) -> None:
+    assert _open_codes(AllowedUnits.for_stores(ROOT.id, listed)) == expected
 
 
-def test_root_code_needs_a_root_role() -> None:
-    allowed = AllowedUnits.from_unit_ids(ROOT.id, {MAIN.id, MAYFAIR.id})
-    assert allowed.has_root_role is False
+def test_root_in_a_member_list_never_opens_all_stores() -> None:
+    allowed = AllowedUnits.for_stores(ROOT.id, {ROOT.id, MAIN.id})
+    assert allowed.store_ids == {MAIN.id}
     assert allowed.allows(ROOT) is False
 
 
-def _service(*, role_units: list[str], default_id: str | None) -> BusinessUnitService:
+def _service(*, admin: bool, listed: list[str]) -> BusinessUnitService:
     db = MagicMock()
-    db.scalars.return_value = role_units
+    db.scalars.return_value = listed
     service = BusinessUnitService(db)
-    service.default_store_id = MagicMock(return_value=default_id)  # type: ignore[method-assign]
+    service.is_tenant_admin = MagicMock(return_value=admin)  # type: ignore[method-assign]
     return service
 
 
-def test_member_without_roles_gets_only_the_default_store() -> None:
-    allowed = _service(role_units=[], default_id=MAIN.id).allowed_units_for_staff("t", "u")
-    assert allowed == AllowedUnits(ROOT.id, False, frozenset({MAIN.id}))
+@patch("mtf.tenant.services.business_unit_service.root_unit_id", return_value=ROOT.id)
+def test_admin_needs_no_list(_root: MagicMock) -> None:
+    service = _service(admin=True, listed=[])
+    assert service.allowed_units_for_staff("t", "u") == AllowedUnits.for_admin(ROOT.id)
+    service._db.scalars.assert_not_called()  # type: ignore[attr-defined]
 
 
-def test_member_without_roles_or_default_store_gets_nothing() -> None:
-    allowed = _service(role_units=[], default_id=None).allowed_units_for_staff("t", "u")
-    assert allowed == AllowedUnits(ROOT.id, False, frozenset())
+@patch("mtf.tenant.services.business_unit_service.root_unit_id", return_value=ROOT.id)
+def test_member_gets_their_list_and_no_fallback(_root: MagicMock) -> None:
+    assert _service(admin=False, listed=[MAYFAIR.id]).allowed_units_for_staff(
+        "t", "u"
+    ) == AllowedUnits.for_stores(ROOT.id, {MAYFAIR.id})
+    assert _service(admin=False, listed=[]).allowed_units_for_staff(
+        "t", "u"
+    ) == AllowedUnits.for_stores(ROOT.id, set())
 
 
-def test_roles_replace_the_default_store() -> None:
-    service = _service(role_units=[MAYFAIR.id], default_id=MAIN.id)
-    allowed = service.allowed_units_for_staff("t", "u")
-    assert allowed.store_ids == {MAYFAIR.id}
-    service.default_store_id.assert_not_called()  # type: ignore[attr-defined]
-
-
-def test_no_default_store_falls_back_to_the_store_coded_main() -> None:
+def test_no_users_means_no_admin_query() -> None:
     db = MagicMock()
-    db.scalars.return_value.first.return_value = None
-    service = BusinessUnitService(db)
-    service.get_active_by_code = MagicMock(return_value=MAIN)  # type: ignore[method-assign]
-    assert service.default_store_id("t", "u") == MAIN.id
-    service.get_active_by_code.assert_called_once_with("t", "MAIN")  # type: ignore[attr-defined]
+    assert BusinessUnitService(db).tenant_admin_ids("t", []) == set()
+    db.scalars.assert_not_called()
 
 
-def _resolver(unit: BusinessUnit | None, *, role_units: set[str]) -> BusinessUnitService:
+def _resolver(unit: BusinessUnit | None, allowed: AllowedUnits) -> BusinessUnitService:
     service = BusinessUnitService(MagicMock())
     service.get_active_by_code = MagicMock(return_value=unit)  # type: ignore[method-assign]
-    service.allowed_units_for_staff = MagicMock(  # type: ignore[method-assign]
-        return_value=AllowedUnits.from_unit_ids(ROOT.id, role_units)
-    )
+    service.allowed_units_for_staff = MagicMock(return_value=allowed)  # type: ignore[method-assign]
     return service
 
 
 @pytest.mark.parametrize("code", [None, "", "   "])
 def test_missing_store_is_required(code: str | None) -> None:
     with pytest.raises(StoreAccessError) as raised:
-        _resolver(MAIN, role_units={ROOT.id}).resolve_login_unit("t", "u", code)
+        _resolver(MAIN, AllowedUnits.for_admin(ROOT.id)).resolve_login_unit("t", "u", code)
     assert raised.value.reason == "store_required"
     assert str(raised.value) == "Store is required"
 
 
 @pytest.mark.parametrize(
-    ("unit", "role_units"),
+    ("unit", "allowed"),
     [
-        pytest.param(None, {ROOT.id}, id="unknown-inactive-deleted-or-other-tenant"),
-        pytest.param(MAYFAIR, {KNIGHTSBRIDGE.id}, id="store-without-a-role"),
-        pytest.param(ROOT, {MAYFAIR.id}, id="root-code-without-root-role"),
+        pytest.param(
+            None, AllowedUnits.for_admin(ROOT.id), id="unknown-inactive-deleted-or-other-tenant"
+        ),
+        pytest.param(
+            MAYFAIR, AllowedUnits.for_stores(ROOT.id, {KNIGHTSBRIDGE.id}), id="store-not-listed"
+        ),
+        pytest.param(
+            ROOT, AllowedUnits.for_stores(ROOT.id, {MAYFAIR.id}), id="all-stores-for-member"
+        ),
     ],
 )
 def test_every_store_failure_is_the_same_error(
-    unit: BusinessUnit | None, role_units: set[str]
+    unit: BusinessUnit | None, allowed: AllowedUnits
 ) -> None:
     with pytest.raises(StoreAccessError) as raised:
-        _resolver(unit, role_units=role_units).resolve_login_unit("t", "u", "ANY")
+        _resolver(unit, allowed).resolve_login_unit("t", "u", "ANY")
     assert raised.value.reason == "store_denied"
     assert str(raised.value) == "You don't have access to this store"
 
 
 def test_allowed_store_is_returned() -> None:
-    service = _resolver(MAYFAIR, role_units={MAYFAIR.id})
+    service = _resolver(MAYFAIR, AllowedUnits.for_stores(ROOT.id, {MAYFAIR.id}))
     assert service.resolve_login_unit("t", "u", " mayfair ") is MAYFAIR
     service.get_active_by_code.assert_called_once_with("t", " mayfair ")  # type: ignore[attr-defined]

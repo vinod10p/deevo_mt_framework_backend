@@ -1,4 +1,5 @@
-"""Tenant staff ``auth.user_role`` assignments — a role is held at the root or at one store."""
+"""Tenant staff ``auth.user_role`` assignments — held at the root (every store the member
+can use, decision 23) or, when a store is named, at that one store."""
 
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ from mtf.shared.exceptions import conflict, not_found
 from mtf.tenant.business_units import root_unit_id
 from mtf.tenant.services.business_unit_service import BusinessUnitService
 
-_STORE_ONLY = "This role can only be assigned to a store"
+_NO_STORE_ACCESS = "The staff member has no access to this store"
 
 
 def _reject_membership_template(role: Role) -> None:
@@ -89,21 +90,21 @@ class UserRoleService:
             stmt = stmt.where(UserRole.business_unit_id == business_unit_id)
         return list(self._db.scalars(stmt))
 
-    def _assignment_unit(
-        self, tenant_id: str, user_id: str, role: Role, requested_id: str | None
-    ) -> str:
-        """Where the new assignment is held (decision 10: root only for tenant-wide roles)."""
+    def _assignment_unit(self, tenant_id: str, user_id: str, requested_id: str | None) -> str:
+        """Where the new assignment is held: the root unless a store is named (decision 23).
+
+        A named store must be one the member can use, so the role is never held where it
+        opens nothing.
+        """
         root_id = root_unit_id(self._db, tenant_id)
-        if requested_id is None:
-            if role.is_tenant_wide:
-                return root_id
-            requested_id = BusinessUnitService(self._db).default_store_id(tenant_id, user_id)
-            if requested_id is None:
-                conflict("AUTH_ROLE", _STORE_ONLY)
-        elif BusinessUnitService(self._db).get_active(tenant_id, requested_id) is None:
+        if requested_id is None or requested_id == root_id:
+            return root_id
+        units = BusinessUnitService(self._db)
+        unit = units.get_active(tenant_id, requested_id)
+        if unit is None:
             not_found("TENANT_BUSINESS_UNIT", "Business unit not found")
-        if requested_id == root_id and not role.is_tenant_wide:
-            conflict("AUTH_ROLE", _STORE_ONLY)
+        if not units.allowed_units_for_staff(tenant_id, user_id).allows(unit):
+            conflict("AUTH_USER_ROLE", _NO_STORE_ACCESS)
         return requested_id
 
     def create(
@@ -129,7 +130,7 @@ class UserRoleService:
             permission_codes_for_role(self._db, role.id),
             db=self._db,
         )
-        unit_id = self._assignment_unit(tenant_id, user_id, role, data.business_unit_id)
+        unit_id = self._assignment_unit(tenant_id, user_id, data.business_unit_id)
         if self._live_assignments(tenant_id, user_id, role.id, unit_id):
             conflict("AUTH_USER_ROLE", "User already holds this role")
 
@@ -171,7 +172,7 @@ class UserRoleService:
         actor: CurrentUser | None = None,
         source: AuditSource | None = None,
     ) -> UserRole:
-        """Revoke the role at ``business_unit_id`` (may be omitted if held at one unit only)."""
+        """Revoke the role at ``business_unit_id`` (omitted: the one row, usually the root)."""
         require_active_tenant_membership(self._db, tenant_id, user_id)
         rows = self._live_assignments(tenant_id, user_id, role_id, business_unit_id)
         if not rows:

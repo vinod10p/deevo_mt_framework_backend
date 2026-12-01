@@ -1,7 +1,7 @@
 # Prompt — split deevoflow_backend into the new deevo_* repos
 
 > Give this whole file to the AI tool working in **deevoflow_backend**. Also give it
-> `deevo_mt_framework_backend/docs/architecture.md` and `docs/security.md` (or let it read them
+> `deevo_mt_framework_backend/prompts/hosts/deevoflow/deevo_platform_architecture.md` and `docs/security.md` (or let it read them
 > from `../deevo_mt_framework_backend/docs/`). Those two documents are the source of truth; this
 > prompt is the step-by-step plan.
 
@@ -95,7 +95,7 @@ Shared settings (JWT, CORS, database server, `DEEVO_ENVIRONMENT`, …) keep the 
 
 The user wants to cut over in a few days: build and test the new repos side by side, then
 switch Azure from `deevoflow_backend` to `deevo_api` in one step, keeping the old app
-deployed (workers stopped) for 1–2 weeks as rollback. See `architecture.md` §12.
+deployed (workers stopped) for 1–2 weeks as rollback. See `deevo_platform_architecture.md` §12.
 
 ---
 
@@ -124,7 +124,7 @@ Read the whole repo first. Then create `docs/migration/inventory.md` with:
 9. **External URLs registered outside the app** — Microsoft Entra redirect URIs, WhatsApp/SMS
    webhook URLs, Microsoft Graph subscriptions, anything the frontend hard-codes.
 10. **Tests** — test folders and which repo each moves to; current pass/fail counts.
-11. **Security follow-ups** — run the grep below and list hits against tasks B1–B10 in
+11. **Security follow-ups** — run the grep below and list hits against tasks H1–H10 in
     `security.md` §2.2:
 
     ```bash
@@ -188,7 +188,7 @@ deevo_crm/
 │   └── <entity>/api|models|schemas|services/
 ├── sql/                    # DDL / migrations for its own schema only
 └── tests/
-    ├── conftest.py         # includes the login-throttle reset fixture (security.md B5)
+    ├── conftest.py         # includes the login-throttle reset fixture (security.md H5)
     ├── critical/           # tenant isolation, permissions, money/state rules — protected
     └── ...
 ```
@@ -248,7 +248,7 @@ deevo_api/
 - Mounts the `mtf` routers exactly as `deevoflow_backend` does today.
 - Mounts each enabled module's `routers()` from `modules.py`, filtered by
   `DEEVO_MODULES` (default: all).
-- Owns all middleware. CORS exactly as in `security.md` §2.2 B4 (`settings.allowed_origins`,
+- Owns all middleware. CORS exactly as in `security.md` §2.2 H4 (`settings.allowed_origins`,
   `cors_allow_credentials`, explicit methods, `expose_headers=["Retry-After"]`).
 - Copies any other middleware / exception handlers found in Phase 0, unchanged.
 
@@ -313,7 +313,7 @@ In `deevo_api`, against the test database:
 3. **Contract tests:** replay Phase 1 golden requests; all responses match.
 4. **Full test suites** of every repo green (except failures that also fail in the old repo —
    list those explicitly).
-5. **Security tasks B1–B10** (`security.md` §2.2) all done in `deevo_api` and the packages.
+5. **Security tasks H1–H10** (`security.md` §2.2) all done in `deevo_api` and the packages.
 6. **No duplicate workers:** document exactly which background jobs exist and how to stop the
    old ones.
 
@@ -321,7 +321,7 @@ Write `deevo_api/docs/cutover_report.md` with the results. **Stop for review.**
 
 ## Phase 6 — Cutover support (the user runs it)
 
-Prepare, don't execute: write `deevo_api/docs/cutover_runbook.md` from `architecture.md` §12:
+Prepare, don't execute: write `deevo_api/docs/cutover_runbook.md` from `deevo_platform_architecture.md` §12:
 
 - Azure app settings for `deevo_api` (names only; production values from `security.md` §1).
 - External URLs to change, with **old and new values** side by side (Entra redirect URIs,
@@ -340,5 +340,5 @@ Prepare, don't execute: write `deevo_api/docs/cutover_runbook.md` from `architec
   matching contract tests.
 - Import rules enforced in CI; no domain imports another; integration imports no domain.
 - No middleware or global settings outside `deevo_api`.
-- Security tasks B1–B10 complete.
+- Security tasks H1–H10 complete.
 - Cutover runbook ready; nothing committed by you.

@@ -3,7 +3,7 @@
 This is the **frontend contract** for the generic transaction-screen renderer. The backend is split:
 
 - **Metadata** lives in `deevo_mt_framework_backend` (`mtf/txn`): `GET /screens/{screen_key}`.
-- **Lookups and record CRUD** are **product** APIs. Their URLs come from metadata (`lookup.api_base_path`, `screen.api_base_path`), not from hard-coded Lead paths.
+- **Lookups and record CRUD** are **product** APIs. Their URLs come from metadata (`lookup.api_base_path`, `screen.api_base_path`), not from hard-coded entity paths.
 
 The renderer is app-neutral. Any product that mounts `mtf.txn` and implements the envelope + lookup search contract can reuse it.
 
@@ -11,14 +11,14 @@ The renderer is app-neutral. Any product that mounts `mtf.txn` and implements th
 conventions (UI kit, HTTP client, folder layout, routing, test tooling) — §0 lists everything that
 is app-specific. Keep the API facts (§3–§9) unchanged; they describe the backends as built.
 
-Lead is the **first proof screen** (DeevoFlow). §12 lists Lead-only facts for wiring the first
-route. Do **not** create `LeadForm.tsx` or `if (screenKey === "lead")`.
+The first screen a host wires is its **proof screen**; §12 lists the host facts needed for it.
+Do **not** create an entity form such as `CustomerForm.tsx`, or `if (screenKey === "customer")`.
 
 ---
 
 ## 0. Adapt before use
 
-| Placeholder | Meaning | Example (DeevoFlow React) |
+| Placeholder | Meaning | Example |
 |---|---|---|
 | `{ORIGIN}` | Host only | `http://localhost:8010` |
 | `{API_BASE}` | Origin + prefix where **`mtf.txn` (and usually `mtf.rpt`)** is mounted | `http://localhost:8010/api/v1` |
@@ -30,13 +30,12 @@ route. Do **not** create `LeadForm.tsx` or `if (screenKey === "lead")`.
 
 **Do not join `{API_BASE}` onto `api_base_path`.** Both `screen.api_base_path` and
 `lookup.api_base_path` are **host-relative** and already include the product prefix
-(e.g. `/api/v1/crm/lead-screen`, `/api/v1/lookups/tenant-users`). Call them as
+(e.g. `/api/v1/sales/customer-screen`, `/api/v1/lookups/tenant-users`). Call them as
 `{ORIGIN}{api_base_path}` (Axios `baseURL = {ORIGIN}` + that path, or an absolute URL).
 `GET {API_BASE}/screens/{screen_key}` is the only call that uses `{API_BASE}`.
 
-If the app already has a hand-built Lead (or Account) form, **do not** grow it. Add this generic
-feature beside it. The old CRM Leads page may keep using `/crm/leads` until this screen is
-accepted; then remove the old page.
+If the app already has a hand-built entity form, **do not** grow it. Add this generic feature
+beside it. The old page may keep its own API until this screen is accepted; then remove it.
 
 ---
 
@@ -85,12 +84,12 @@ sequenceDiagram
 
 | Term | Meaning |
 |---|---|
-| **Screen** | One `screen_key` (e.g. `lead`). System-level metadata; tenant only overrides presentation. |
+| **Screen** | One `screen_key` (e.g. `customer`). System-level metadata; tenant only overrides presentation. |
 | **Section** | Group of fields: stacked (`layout_type=standard`) or tabs (`tabs`). |
 | **Field** | One API property (`field_key`) + control + `edit_mode`. |
 | **Lookup** | Reusable search API. Item keys are source-generic (`id`, `name`, `label`). |
 | **Envelope** | `{ record, row_version, permissions }` from GET/POST/PATCH. |
-| **Record permissions** | May be stricter than screen permissions (e.g. converted Lead cannot edit). |
+| **Record permissions** | May be stricter than screen permissions (e.g. a record the product has locked cannot be edited). |
 
 ---
 
@@ -113,11 +112,11 @@ A body-less DELETE is `422`.
 `txnErrorFields`. Support both shapes:
 
 ```json
-{ "detail": { "code": "CRM_LEAD_INVALID", "message": "…", "fields": { "first_name": "…" } } }
+{ "detail": { "code": "SALES_CUSTOMER_INVALID", "message": "…", "fields": { "name": "…" } } }
 ```
 
 ```json
-{ "detail": [ { "loc": ["body", "record", "first_name"], "msg": "…", "type": "…" } ] }
+{ "detail": [ { "loc": ["body", "record", "name"], "msg": "…", "type": "…" } ] }
 ```
 
 Map FastAPI `loc` ending in a `field_key` into the same per-field map.
@@ -135,7 +134,7 @@ type ScreenMetadata = {
   screen_key: string
   display_name: string
   layout_type: "standard" | "tabs"
-  api_base_path: string          // host-relative, e.g. "/api/v1/crm/lead-screen"
+  api_base_path: string          // host-relative, e.g. "/api/v1/sales/customer-screen"
   permissions: {
     can_view: boolean
     can_add: boolean
@@ -273,7 +272,7 @@ Effective “can show this mode”:
 - edit: `screen.permissions.can_edit` **and** `envelope.permissions.can_edit`.
 - delete: `screen.permissions.can_delete` **and** `envelope.permissions.can_delete`.
 
-If the user is in `?mode=edit` but record permissions say not editable (converted Lead), stay in
+If the user is in `?mode=edit` but record permissions say not editable (a locked record), stay in
 **view** and toast that the record is read-only.
 
 `create_only` is writable **only on add**. On edit it looks like readonly.
@@ -340,21 +339,21 @@ strings, numbers as numbers, `null` vs `""` — treat empty string as `null` bef
 `false` checkboxes). Skip readonly. Skip empty optional strings (omit or `null` — server accepts
 omit on POST for optional keys).
 
-**409 `*CONFLICT`** (Lead: `CRM_LEAD_CONFLICT`): toast “Someone else saved this record”; **GET
+**409 `*CONFLICT`** (e.g. `SALES_CUSTOMER_CONFLICT`): toast “Someone else saved this record”; **GET
 again**; replace baseline and `row_version`; keep the user’s dirty values highlighted so they can
 re-save. Do not silently overwrite the form without saying so.
 
 **204 DELETE:** go back to the list (or catalog). Confirm first.
 
-Do not send `id`, `tenant_id`, `is_converted`, or audit columns as writable keys (they may appear
+Do not send `id`, `tenant_id`, product state flags, or audit columns as writable keys (they may appear
 as **readonly** fields — display only).
 
 ---
 
 ## 9. Errors → UI
 
-Product codes vary by entity (`CRM_LEAD_*`). Handle by **suffix / family**, not by hard-coding
-only Lead:
+Product codes vary by entity (e.g. `SALES_CUSTOMER_*`). Handle by **suffix / family**, not by
+hard-coding one entity:
 
 | Status / code pattern | UI |
 |---|---|
@@ -362,7 +361,7 @@ only Lead:
 | `422` + `detail` array | Map `loc` → field; else toast `msg` |
 | `409` `*_CONFLICT` | Stale `row_version` — §8 reload |
 | `403` `SCREEN_FORBIDDEN` | “You don’t have permission for this screen.” |
-| `403` `*_FORBIDDEN` (record, e.g. converted) | Stay/switch to view; toast the `message` |
+| `403` `*_FORBIDDEN` (record, e.g. locked) | Stay/switch to view; toast the `message` |
 | `404` `*_NOT_FOUND` (record) | Not-found page (missing / deleted / other tenant) |
 | `404` `SCREEN_NOT_FOUND` | Unknown `screen_key` |
 | `404` lookup / `*_TENANT_USER_NOT_FOUND` on save | Inline on that dropdown if you can; else toast |
@@ -379,7 +378,7 @@ Suggested (change to match the app router):
 | `/txn/:screenKey` | add (`?mode=add` implied) |
 | `/txn/:screenKey/:id` | view by default; `?mode=edit` |
 
-DeevoFlow first vertical: `/txn/lead` and `/txn/lead/:id`. Title = `metadata.display_name`.
+First proof screen: e.g. `/txn/customer` and `/txn/customer/:id`. Title = `metadata.display_name`.
 
 Buttons:
 
@@ -387,8 +386,8 @@ Buttons:
 - View: Edit (if allowed), Delete (if allowed, confirm), Back.
 - Edit: Save (PATCH), Cancel → discard dirty → view.
 
-Do **not** replace the existing CRM Leads **list** in V1. Add “New lead” / row “Open” links that
-navigate to these routes. List can keep `GET /api/v1/crm/leads`.
+Do **not** replace an existing list page in V1. Add “New” / row “Open” links that navigate to
+these routes; the list keeps its own API.
 
 ---
 
@@ -399,26 +398,24 @@ navigate to these routes. List can keep `GET /api/v1/crm/leads`.
 - Header/detail child grids
 - Tenant-config editor or permission-assignment admin
 - Sending `tenant_id`
-- Hard-coded Lead field layouts
-- Using `/crm/lookups?category=` (management API) for screen dropdowns
+- Hard-coded entity field layouts
+- Product management APIs (for example a lookup-category editor) for screen dropdowns
 
 ---
 
-## 12. First proof — Lead (DeevoFlow) — wiring only
+## 12. First proof screen — wiring only
 
-Use these **only** to register the first route and list buttons. The renderer stays generic.
+Use the host's facts **only** to register the first route and list buttons. The renderer stays
+generic. Get these from the host team before step 6 of §13:
 
-| Fact | Value |
+| Fact | Example |
 |---|---|
-| `screen_key` | `lead` |
-| Metadata | `GET {API_BASE}/screens/lead` |
-| `api_base_path` | `/api/v1/crm/lead-screen` |
-| Lookups | `/lookups/tenant-users` (`id`,`name`,`email`); `/lookups/crm/{lead_source,industry,lead_group}` (`id`,`label`); `/lookups/lead-statuses` (`id`,`label`) |
-| Converted | GET ok; `permissions.can_edit`/`can_delete` false; PATCH/DELETE → `403 CRM_LEAD_FORBIDDEN` |
-| Old API | `/api/v1/crm/leads` list + old form **untouched** |
-
-`return_field_key` is `id` on all current Lead lookups. `owner_id` in the record stores
-**`tenant_user.id`**, not `app_user.id`. Status `id` is the status string (`new`, …).
+| `screen_key` | `customer` |
+| Metadata | `GET {API_BASE}/screens/customer` |
+| `api_base_path` | `/api/v1/sales/customer-screen` |
+| Lookups | each lookup's `api_base_path` and `return_field_key` (from the metadata) |
+| Locked records | which records come back with `permissions.can_edit` / `can_delete` false, and the `*_FORBIDDEN` code a PATCH / DELETE then returns |
+| Existing pages | any old list or form that stays until this screen is accepted |
 
 ---
 
@@ -432,8 +429,8 @@ Implement one step per request; inspect the frontend repo first.
    Save POST. No lookups.
 3. View/edit: GET envelope, dirty PATCH, `row_version`, 409 reload.
 4. Dropdowns: ids resolve + search + `paramsSerializer`.
-5. Remaining controls (checkbox, date, number formats), permissions, Delete, converted read-only.
-6. Wire Lead list “New” / row open. Manual test against `http://localhost:8010`.
+5. Remaining controls (checkbox, date, number formats), permissions, Delete, locked records read-only.
+6. Wire the proof screen's list “New” / row open (§12). Manual test against the host.
 
 ---
 
@@ -441,7 +438,7 @@ Implement one step per request; inspect the frontend repo first.
 
 ```text
 Copy and follow TRANSACTION_FRONTEND_PROMPT.md (generic txn React contract).
-Adapt §0 to this repo. Do not hard-code Lead fields.
+Adapt §0 to this repo. Do not hard-code entity fields.
 
 Step 1 only: types + authenticated HTTP wrappers for
 GET /screens/{key}, lookup search/ids, and the record envelope

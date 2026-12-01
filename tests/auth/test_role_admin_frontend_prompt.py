@@ -19,12 +19,17 @@ def test_prompt_file_exists() -> None:
 
 def test_targets_react_not_this_repo() -> None:
     text = _prompt()
-    assert "deevoflow_react" in text
+    assert "workspace is the frontend repo" in text
     assert "Do **not** implement this from `deevo_mt_framework_backend`" in text
-    assert "Do **not** implement this in `deevoflow_backend`" in text
-    assert "Do not add a DeevoFlow proxy" in text
-    assert "DEEVOFLOW_TENANT_ROLE_ADMIN.md" in text
+    assert "Do **not** implement this in the host backend" in text
+    assert "Do not add a proxy" in text
     assert "Portal Role Admin is **later**" in text
+
+
+def test_is_product_neutral() -> None:
+    text = _prompt().lower()
+    for word in ("deevoflow", "crm", "lead"):
+        assert word not in text
 
 
 def test_never_sends_tenant_id() -> None:
@@ -72,11 +77,8 @@ def test_membership_is_admin_or_member_only() -> None:
     assert "member" in text.lower()
 
 
-
 def test_grid_groups_by_module() -> None:
     text = _prompt()
     assert "module_code" in text
-    assert "CRM" in text
-    assert "WF" in text
     assert "GENERAL" in text
     assert "resource_name" in text

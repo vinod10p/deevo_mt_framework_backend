@@ -1,5 +1,5 @@
 """Live SQL Server — permissions follow the session's store, and ``/me`` lists the stores
-(product decision 9, step 6).
+(product decisions 9 and 24, steps 6 and 11).
 
 The ``staff`` tenant gets MAYFAIR and KNIGHTSBRIDGE next to MAIN. Its admin holds
 ``tenant_admin`` at the root and, for these tests, a role at KNIGHTSBRIDGE that grants
@@ -66,7 +66,7 @@ def test_me_shows_the_store_and_the_stores_to_switch_to(
     assert codes == [ROOT_UNIT_CODE, FIRST_STORE_CODE, "MAYFAIR", "KNIGHTSBRIDGE"]
 
 
-def test_member_without_roles_can_switch_only_to_the_default_store(
+def test_member_without_roles_can_switch_only_to_their_listed_store(
     client: TestClient, staff: dict, stores: dict, system_auth_headers: dict[str, str]
 ) -> None:
     email = f"member-{staff['email']}"

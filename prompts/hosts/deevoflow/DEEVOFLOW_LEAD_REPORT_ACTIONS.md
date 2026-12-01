@@ -11,7 +11,7 @@ action-resolution logic into `app/`. Do **not** add Lead-specific Python.
 Governing contracts (read-only, sibling repo):
 
 - `../deevo_mt_framework_backend/prompts/rpt/REPORT_API_PROMPT.md` §§2 and 2b (actions + resolve)
-- `../deevo_mt_framework_backend/docs/txn_schema_v2.sql` (`rpt.report_action`, `rpt.report_action_param`)
+- `../deevo_mt_framework_backend/sql/txn_schema_v2.sql` (`rpt.report_action`, `rpt.report_action_param`)
 - Lead screen already specified in [DEEVOFLOW_LEAD_SCREEN.md](DEEVOFLOW_LEAD_SCREEN.md)
 - React reports UI and `TransactionScreen` are **separate frontend workspaces** — not this prompt
 
@@ -266,7 +266,7 @@ Only if product wants them. Same resolve contract. `edit_lead` stays `screen_mod
 ## First user message to start (Step 0)
 
 ```text
-Read prompts/txn/DEEVOFLOW_LEAD_REPORT_ACTIONS.md (copy this file into the
+Read prompts/hosts/deevoflow/DEEVOFLOW_LEAD_REPORT_ACTIONS.md (copy this file into the
 deevoflow_backend repo if it is not there yet).
 
 Workspace is deevoflow_backend. Do not modify mtf source.

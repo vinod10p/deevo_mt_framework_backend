@@ -1,7 +1,8 @@
 """Live SQL Server — the session's store: typed at login, kept and re-checked on refresh.
 
-Product decisions 3–8 and 13 (steps 4 and 5). Uses the ``staff`` fixture (a fresh tenant
-with COMPANY + MAIN and one admin) and adds a member with no roles. Store failures are
+Product decisions 3–6, 8, 13 and 21–22 (steps 4, 5 and 11). Uses the ``staff`` fixture (a
+fresh tenant with COMPANY + MAIN and one admin) and adds a member with no roles, whose only
+store is their default store, MAIN. Store failures are
 audited, never throttled, and all look the same.
 """
 
@@ -15,14 +16,14 @@ from fastapi.testclient import TestClient
 
 from main import app
 from mtf.auth.models.session import AuthSession
-from mtf.auth.models.user_role import UserRole
+from mtf.auth.models.tenant_user_business_unit import TenantUserBusinessUnit
 from mtf.shared.config import get_settings
 from mtf.shared.database import SessionLocal
 from mtf.shared.security import decode_access_token
 from mtf.tenant.business_units import FIRST_STORE_CODE, ROOT_UNIT_CODE
 from mtf.tenant.models.business_unit import BusinessUnit
 from tests.audit.test_audit_integration import _find_login_failed
-from tests.business_unit_fixtures import add_stores, grant_store_role
+from tests.business_unit_fixtures import add_stores, set_store_access
 from tests.cleanup import SEEDED_SYSTEM_USER_ID, soft_delete_users
 from tests.staff_login import PASSWORD, login_staff
 
@@ -34,7 +35,7 @@ _DENIED = "You don't have access to this store"
 
 @pytest.fixture
 def member(client: TestClient, staff: dict, system_auth_headers: dict[str, str]) -> Iterator[dict]:
-    """A member of the ``staff`` tenant with no roles (default store: MAIN)."""
+    """A member of the ``staff`` tenant with no roles; their store list is MAIN."""
     email = f"member-{staff['email']}"
     r = client.post(
         f"/api/tenant/{staff['tenant_id']}/users",
@@ -96,7 +97,7 @@ def test_admin_may_use_all_stores_mode(client: TestClient, staff: dict) -> None:
     assert body["business_unit_type"] == "root"
 
 
-def test_member_without_roles_only_gets_the_default_store(
+def test_member_only_gets_their_listed_store(
     client: TestClient, staff: dict, member: dict
 ) -> None:
     body = login_staff(client, member["email"], staff["tenant_id"])
@@ -179,13 +180,17 @@ def test_refresh_ends_the_session_when_the_store_is_deactivated(
     _assert_refresh_ends_session(client, tokens)
 
 
-def test_refresh_ends_the_session_when_the_store_role_is_removed(
+def test_refresh_ends_the_session_when_the_store_leaves_the_list(
     client: TestClient, staff: dict, member: dict
 ) -> None:
+    """The backstop: a list row removed outside the staff API is caught at refresh."""
     mayfair = add_stores(staff["tenant_id"], "MAYFAIR")["MAYFAIR"]
-    assignment_id = grant_store_role(staff["tenant_id"], member["user_id"], mayfair)
+    set_store_access(staff["tenant_id"], member["user_id"], mayfair)
     tokens = login_staff(client, member["email"], staff["tenant_id"], store="MAYFAIR")
     with SessionLocal() as db:
-        db.get_one(UserRole, assignment_id).mark_deleted(SEEDED_SYSTEM_USER_ID)
+        row = db.query(TenantUserBusinessUnit).filter_by(
+            business_unit_id=mayfair, is_deleted=False
+        ).one()
+        row.mark_deleted(SEEDED_SYSTEM_USER_ID)
         db.commit()
     _assert_refresh_ends_session(client, tokens)

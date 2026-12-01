@@ -10,7 +10,7 @@ how to install and mount it, and the rules a host must follow.
 
 Companion docs: [CONVENTIONS.md](CONVENTIONS.md) (coding rules, authoritative),
 [security.md](security.md) (production settings), [LAYERING.md](LAYERING.md),
-[architecture.md](architecture.md) (how the Deevo repos fit together),
+[architecture.md](architecture.md) (how a platform of product packages is built on the framework),
 [`../sql/business_unit_database_design.md`](../sql/business_unit_database_design.md)
 (business units: design and tables).
 
@@ -32,12 +32,12 @@ provides what every multi-tenant product needs that is **not** product logic:
 | Navigation | `mtf.nav` | Menu modules and items, filtered by the caller's scope and permissions | `nav` |
 | Shared | `mtf.shared` | Settings, database session, JWT, dependencies, error helpers, model mixins, clock | — |
 
-It does **not** contain product tables or CRUD (orders, leads, stock, invoices …), build SQL from
+It does **not** contain product tables or CRUD (orders, customers, stock, invoices …), build SQL from
 screen metadata, or run Alembic migrations. Database DDL is applied with SQL scripts (§3).
 
 ### Key concepts
 
-- **Tenant** — one customer company of your product (e.g. *London Jeweler*). It is the isolation
+- **Tenant** — one customer company of your product (e.g. one retail chain). It is the isolation
   boundary: no data crosses tenants.
 - **Business unit** — a place inside a tenant: its stores, a warehouse, a workshop, an online
   shop. Every tenant has:
@@ -47,7 +47,7 @@ screen metadata, or run Alembic migrations. Database DDL is applied with SQL scr
 - **Three user scopes**, in every token and every `CurrentUser`:
   - `system` — platform staff (your admin app); not tied to a tenant; no business unit.
   - `tenant` — staff of one tenant (`auth.tenant_user`, role `admin` or `member`). Staff log in
-    **at a store** and can switch store.
+    **at a store** and can switch between their stores.
   - `tenant_account` — portal user of one account of a tenant (`auth.tenant_account_user`).
     Portal sessions always sit at the tenant's root unit.
 - **Tenant and store come from the login, never from the request.** The tenant is in the
@@ -56,8 +56,12 @@ screen metadata, or run Alembic migrations. Database DDL is applied with SQL scr
 - **Sessions are live.** Every request checks the session row (`auth.session`) and the user's
   membership, so logout, deactivation, membership removal and lost store access take effect at
   once.
-- **Permissions follow the store.** A staff user's effective roles are the roles held at the
-  root (they apply in every store) plus the roles held at the session's store.
+- **Store access and roles are separate.** A staff member's **stores**
+  (`auth.tenant_user_business_unit`, edited on the staff user form) say where they may work;
+  tenant admins reach every store. Their **roles** say what they may do: a role assigned
+  without a store is held at the root and applies in every one of their stores.
+- **Permissions in a session** are the roles held at the root plus any roles held at the
+  session's store.
 - **IDs** are ULIDs (`VARCHAR(26)`) from `mtf.shared.security.generate_id()`.
 - **Soft delete** (`is_deleted`, `deleted_at`, `deleted_by`) and **`row_version`** optimistic
   concurrency on mutable tables.
@@ -96,13 +100,23 @@ tables go in **your own schemas**.
 |---|---|
 | Table DDL | The **reference database is `deevo_app_dev3`**, which has business units. The scripts in `sql/` (`auth_rbac_schema_v3.sql`, `rpt_schema_v5.sql`, `txn_schema_v2.sql`, `nav_menu_schema_v1.sql`, `audit_schema_v2.sql`, `database_schema_v1.sql`) are the pre-business-unit baseline and **lack `tenant.business_unit` and the `business_unit_id` columns**. Until consolidated scripts exist, create a new database from `deevo_app_dev3` (SSMS → Generate Scripts → schema only) |
 | Seed data (permissions, platform roles, menus, sample reports) | `sql/auth_rbac_seed_v3.sql`, `sql/auth_rbac_seed_tenant_catalog_v1.sql`, `sql/nav_menu_seed_v1.sql`, `sql/rpt_seed_sample_report.sql`, then the `rbac_fix_*` / `nav_menu_fix_*` scripts in number order |
-| Business-unit scripts | `sql/dev3_10_business_unit_defaults.sql` (root + `MAIN` for existing tenants), `dev3_11_rpt_procedures.sql` (report procedures), `dev3_12_move_custom_roles_to_store.sql` (one-time data fix), `dev3_13_integrity_triggers.sql` (integrity triggers) |
+| Business-unit scripts | `sql/dev3_10_business_unit_defaults.sql` (root + `MAIN` for existing tenants), `dev3_11_rpt_procedures.sql` (report procedures), `dev3_12_move_custom_roles_to_store.sql` (one-time data fix), `dev3_13_integrity_triggers.sql` (integrity triggers), `dev3_14_business_unit_admin.sql` (store admin permissions and menu), `dev3_15_app_login_grants.sql` (EXECUTE on `rpt` for the application login), `dev3_16_store_access.sql` (staff store lists; roles moved to the root) |
 
 Run DDL as the database owner login; the application connects with a restricted login
 (`DEEVO_MSSQL_USER`). The audit log is append-only for that login.
 
+The restricted login needs `EXECUTE` on schema `rpt`: every report and lookup is a stored
+procedure there. `dev3_15_app_login_grants.sql` grants it to `deevo_app`; on another database,
+grant the same to your own application login. Your product schemas grant EXECUTE on their own
+procedures. Without it, reports fail with error 229 ("The EXECUTE permission was denied"). This
+stays hidden when you develop as the owner login, so run at least one report test as the restricted
+login before you deploy.
+
 New tenants need no script: `POST /tenant/` (onboarding) creates the tenant, its root unit and
-`MAIN` in one transaction.
+`MAIN` in one transaction. More stores are added through the API: company admins use
+`/tenant/business-units` (permission `api.tenant.business_unit.update`), system users
+`/tenant/{tenant_id}/business-units`. Stores are deactivated, never deleted, and there is no store
+limit yet.
 
 ---
 
@@ -178,8 +192,8 @@ change.
 | auth (store) | `POST /session/business-unit` — switch the session's store | tenant staff |
 | auth (browser) | `POST /browser/login`, `/browser/refresh`, `/browser/logout`, `/browser/session/business-unit` — the refresh token lives in an `HttpOnly`, `Secure`, `SameSite=Strict` `__Host-` cookie per frontend origin | tenant and portal users, from an allowed origin only |
 | auth (admin) | `/users`, `/tenant-users`, `/permissions`, `/roles`, `/roles/{id}/permissions`, `/roles/{id}/default-reports` | system |
-| tenant (tenant staff) | `GET /me`, `/users`, `/roles`, `/roles/{id}/permissions`, `/roles/{id}/reports`, `/permissions`, `/reports`, `/users/{id}/roles`, `/accounts`, `/accounts/{id}/users`, `/accounts/{id}/addresses` | tenant (admins for management) |
-| tenant (system) | `/`, `/{tenant_id}`, `/{tenant_id}/users`, `/{tenant_id}/accounts…`, `/{tenant_id}/mailboxes`, `/{tenant_id}/mailboxes/{id}/authorize` | system |
+| tenant (tenant staff) | `GET /me`, `/users`, `/roles`, `/roles/{id}/permissions`, `/roles/{id}/reports`, `/permissions`, `/reports`, `/users/{id}/roles`, `/accounts`, `/accounts/{id}/users`, `/accounts/{id}/addresses`, `/business-units` (stores) | tenant (admins for management) |
+| tenant (system) | `/`, `/{tenant_id}`, `/{tenant_id}/users`, `/{tenant_id}/accounts…`, `/{tenant_id}/business-units`, `/{tenant_id}/mailboxes`, `/{tenant_id}/mailboxes/{id}/authorize` | system |
 | tenant (public) | `GET /by-subdomain?subdomain=`, `GET /by-id?tenant_id=` — tenant name for login pages | **no login** |
 | account (portal) | `/users`, `/users/{id}` | portal account admins |
 | audit | `GET /logs`, `GET /logs/{id}` | system, tenant admins, account admins |
@@ -211,9 +225,14 @@ upgrade that changes routes is noticed.
 
 - **Matching:** the code is matched trimmed and case-insensitive within the tenant.
 - **Which stores a user may open:**
-  - a role at the root: any active store, or the root code (`COMPANY` = "All stores" mode);
-  - roles at particular stores: those stores only;
-  - a member with no roles: their default store, else `MAIN`.
+  - a **tenant admin** (a tenant-wide role such as `tenant_admin`, held at the root): every
+    active store, including ones added later, and the root code (`COMPANY` = "All stores");
+  - everyone else: the active stores in their list, never "All stores".
+- **Staff store list:** `POST` / `PATCH {API}/tenant/users[/{id}]` take `business_unit_ids`
+  (create: omitted = the default store only; edit: omitted = unchanged, sent = replaces) and
+  `default_business_unit_id`, which must be one of them. The rows return `business_unit_ids`
+  and `all_business_units` (tenant admin). Removing a store ends the user's sessions there at
+  once.
 - **Failures:** every store failure answers `401 AUTH_UNAUTHORIZED` "You don't have access to
   this store"; a missing store answers "Store is required". A wrong store does not count toward
   the login lockout.
@@ -231,8 +250,8 @@ upgrade that changes routes is noticed.
   clients must not treat it as an expired session.
 - The browser variant puts the new refresh token in the cookie.
 
-**Refresh** re-checks the store. If it was closed or the user lost access, the session ends
-(`401`).
+**Refresh** re-checks the store. If it was closed or the user was removed from it, the session
+ends (`401`).
 
 **`GET {API}/auth/me`** returns the profile, `permissions`, `reports`, `business_unit`,
 `multi_store` and `business_units` (the stores the user may switch to).
@@ -292,9 +311,9 @@ def list_orders(
 Permission codes must exist in `auth.permission` (seed them with SQL) and be granted to roles;
 otherwise nobody passes the check. Assign roles with
 `POST {API}/tenant/users/{id}/roles`:
-- pass `business_unit_id` to hold the role at one store;
-- leave it out to use the user's default store;
-- the root is allowed only for tenant-wide roles.
+- leave `business_unit_id` out: the role is held at the root and applies in every store the
+  user can use (the normal case);
+- pass `business_unit_id` to hold it at one store only; that store must be one of the user's.
 
 If you call `PermissionResolver` yourself, pass `CurrentUser` (or an object with the same
 fields, including `business_unit_id`).
@@ -403,8 +422,8 @@ A product feature usually adds **rows and stored procedures**, not Python:
 | Feature | What the product adds | Guide |
 |---|---|---|
 | A list / report page | `rpt.report_definition` + columns + criteria rows, a stored procedure returning the rows, lookup procedures, role grants | `prompts/rpt/NEW_REPORT_PROMPT.md`, [REPORTING_FRAMEWORK_CONTEXT.md](REPORTING_FRAMEWORK_CONTEXT.md) |
-| Report → screen buttons | `rpt.report_action` / `report_action_param` rows | `prompts/txn/DEEVOFLOW_LEAD_REPORT_ACTIONS.md` |
-| A create / edit screen | `txn.screen`, sections, fields, lookups; **the CRUD endpoints are product code**, gated by `require_screen_permission` | `prompts/txn/DEEVOFLOW_LEAD_SCREEN.md` |
+| Report → screen buttons | `rpt.report_action` / `report_action_param` rows | `sql/txn_schema_v2.sql` (table comments) |
+| A create / edit screen | `txn.screen`, sections, fields, lookups; **the CRUD endpoints are product code**, gated by `require_screen_permission` | `sql/txn_schema_v2.sql`, `prompts/txn/TRANSACTION_FRONTEND_PROMPT.md` |
 | A menu entry | `nav.menu_module` / `nav.menu_item` rows tied to a permission or report | `sql/nav_menu_seed_v1.sql`, `prompts/nav/NAV_FRONTEND_PROMPT.md` |
 
 Report procedures run on a connection whose `SESSION_CONTEXT` holds the caller's `tenant_id`
@@ -480,7 +499,10 @@ sends Bearer tokens alone.
   - Log in through `POST {API}/auth/login` with real users; never build tokens by hand (a token
     without a live session is rejected).
   - **Staff logins must send `"business_unit_code": "MAIN"`** (every new staff member may use
-    `MAIN`).
+    `MAIN`: created without `business_unit_ids`, their store list is their default store, the
+    first store).
+  - To let a test user work at another store, add it to their `business_unit_ids` through
+    `/tenant/users`; a role assigned at a store they don't have is refused (`409`).
   - Create tenants through `POST {API}/tenant/` so they get their root and `MAIN`.
 - **Clean-up:** soft-delete test tenants and users in the database (with `mark_deleted`) in a
   `finally` block. An API delete in a teardown can silently fail once auth overrides are reset.
@@ -534,6 +556,7 @@ A host that used `mtf` before business units must check:
 | Change | Action in the host |
 |---|---|
 | Needs a database with `tenant.business_unit` (e.g. `deevo_app_dev3`) | Point `DEEVO_MSSQL_DATABASE` at it; product schemas must exist there too |
+| The application login needs `EXECUTE` on `rpt` (`dev3_15`) | Grant it before deploying, or every report fails with error 229 (§3) |
 | Staff login requires `business_unit_code` | Login screens and tests send it |
 | New routes `/auth/session/business-unit` (+ browser variant); new response and `/me` fields | Nothing if routers are mounted as they are; otherwise pass them through |
 | `PermissionResolver` actors need `business_unit_id` | Pass `CurrentUser` |
@@ -541,4 +564,6 @@ A host that used `mtf` before business units must check:
 | `deleted_by` is required on the tenant / membership / account / address soft-delete services | Always pass the acting user id |
 | `TenantUser.invite_token` removed | Remove the use |
 | Framework tables reject rows without `business_unit_id` | Don't insert into them directly (§8) |
-| Custom roles are held at a store, not the root | Assign through the API; pass `business_unit_id` for a specific store |
+| Store access is a list per staff member (`auth.tenant_user_business_unit`, `dev3_16`), not derived from roles; tenant admins reach every store; there is no `MAIN` fallback | Give staff their stores through `business_unit_ids` on `/tenant/users`; create staff only through `mtf` (a membership without a list row can't log in) |
+| Roles are tenant-level: assigned without a store they are held at the root and apply in every store the user has; a store-specific role needs that store in the user's list | Assign through the API without `business_unit_id`; existing custom-role rows were moved to the root by `dev3_16` |
+| `BusinessUnitService.default_store_id` removed; `AllowedUnits` is built with `for_admin` / `for_stores` | Use `allowed_units_for_staff` / `list_open_to_staff` |

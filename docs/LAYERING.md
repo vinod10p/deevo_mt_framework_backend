@@ -40,8 +40,9 @@ Defined in [CONVENTIONS.md](CONVENTIONS.md) — Layering section.
 | Does | Does not |
 |------|----------|
 | Map to `tenant.tenant` table via `__tablename__`, `__table_args__ = {"schema": "tenant"}` | Validate HTTP JSON |
-| Declare columns: `id`, `name`, `subdomain`, `is_deleted`, `row_version`, etc. | Contain business rules |
-| Match live SSMS DDL in [database_schema_v1.sql](database_schema_v1.sql) | Generate ULIDs or run queries |
+| Declare columns: `id`, `name`, `subdomain`, `is_deleted`, `row_version`, `business_unit_id` where the table has it, etc. | Contain business rules |
+| Match the live `deevo_app_dev3` DDL (baseline in [database_schema_v1.sql](../sql/database_schema_v1.sql)) | Run queries |
+| Offer `Model.new(by=…)` (from `mtf/shared/model_columns.py`): a fresh ULID `id` plus `created_by` / `updated_by` | Decide *when* to create a row (the service does) |
 
 Example: [`mtf/tenant/models/tenant.py`](../mtf/tenant/models/tenant.py) — class `Tenant(Base)` with `Mapped[str]` columns.
 
@@ -83,20 +84,29 @@ Think of it as: **“What JSON the client sends and receives.”**
 | Does | Does not |
 |------|----------|
 | CRUD: `list_tenants`, `get_tenant`, `create_tenant`, `update_tenant`, `soft_delete_tenant` | Define HTTP routes or status codes directly (uses exception helpers) |
-| Generate ULIDs via `generate_id()` on create | Parse raw HTTP requests |
+| Create rows with `Model.new(by=actor.user_id, …)`, including a valid `business_unit_id` | Parse raw HTTP requests |
 | Filter `is_deleted == False` on queries | Know about FastAPI `Depends` |
 | Check `row_version` on update → `409` on mismatch | Return Pydantic models (returns SQLAlchemy `Tenant`; FastAPI converts via `TenantRead`) |
 | Handle `IntegrityError` (duplicate subdomain → `TENANT_SUBDOMAIN_CONFLICT`) | |
-| Set `created_by`, `updated_by`, `deleted_by`, timestamps | |
+| Set `updated_by`, `deleted_by`, timestamps on change | |
+| Write the audit row (`audit_insert` / `audit_update`) in the same transaction | |
+| **Commit** once (often `commit_or_conflict`); `get_db` only rolls back and closes | |
 
 Example from [`mtf/tenant/services/tenant_service.py`](../mtf/tenant/services/tenant_service.py):
 
 ```python
-def create_tenant(self, data: TenantCreate, *, created_by: str | None = None) -> Tenant:
-    tenant = Tenant(id=generate_id(), created_by=created_by, **data.model_dump(exclude_none=True))
+def create_tenant(self, data: TenantCreate, *, created_by=None, actor=None, source=None) -> Tenant:
+    tenant = Tenant.new(by=created_by, **data.model_dump(exclude_none=True))
     self._db.add(tenant)
-    self._db.commit()
-    ...
+    try:
+        self._db.flush()
+        create_default_units(self._db, tenant, created_by=created_by)  # root + MAIN store
+        audit_insert(self._db, entity=tenant, schema_name="tenant", table_name="tenant",
+                     actor=actor, source=source, tenant_id=tenant.id)
+        ...  # default report grants, screen RBAC flag
+        self._db.commit()
+    except IntegrityError as e:
+        ...  # duplicate subdomain → 409 TENANT_SUBDOMAIN_CONFLICT
 ```
 
 Think of it as: **“What the app actually does with the data.”**
@@ -112,9 +122,9 @@ Think of it as: **“What the app actually does with the data.”**
 | Does | Does not |
 |------|----------|
 | Declare routes: `GET /`, `POST /`, `PATCH /{tenant_id}`, `DELETE /{tenant_id}` | Run SQL or build queries |
-| Wire `Depends(get_db)`, `Depends(require_scope("system"))`, pagination | Generate ULIDs |
+| Wire `Depends(get_db)`, `require_scope` / `require_permission`, `get_tenant_id` / `get_business_unit_id` (tenant and store from the token), `get_audit_source`, pagination | Create model rows |
 | Use `response_model=TenantRead` so FastAPI serializes responses | Duplicate business rules already in service |
-| Map 404 via `raise_if_not_found(tenant, "TENANT_TENANT", ...)` | Commit transactions |
+| Map 404 via `raise_if_not_found(tenant, "TENANT_TENANT", ...)` | Commit transactions or write audit rows |
 | HTTP-specific checks (e.g. public subdomain lookup returns 403 if tenant inactive) | |
 
 Example from [`mtf/tenant/api/tenant.py`](../mtf/tenant/api/tenant.py):
@@ -124,9 +134,12 @@ Example from [`mtf/tenant/api/tenant.py`](../mtf/tenant/api/tenant.py):
 def create_tenant(
     payload: TenantCreate,
     current_user: CurrentUser = Depends(require_scope("system")),
+    source: AuditSource = Depends(get_audit_source),
     service: TenantService = Depends(get_tenant_service),
 ) -> TenantRead:
-    return service.create_tenant(payload, created_by=current_user.user_id)
+    return service.create_tenant(
+        payload, created_by=current_user.user_id, actor=current_user, source=source
+    )
 ```
 
 Mounted in [main.py](../main.py) as `/api/tenant/...`.
@@ -140,7 +153,7 @@ Think of it as: **“How the outside world talks to the app.”**
 1. **Client** → `POST /api/tenant/` with JSON body
 2. **API** validates body into `TenantCreate` (schema)
 3. **API** checks auth (`require_scope("system")`), calls `TenantService.create_tenant`
-4. **Service** builds `Tenant` model, assigns ULID, commits to DB
+4. **Service** builds the row with `Tenant.new`, adds the root unit and `MAIN` store, writes the audit row, commits
 5. **API** returns ORM `Tenant`; FastAPI serializes to `TenantRead` (schema) as JSON `201`
 
 ---
@@ -160,6 +173,7 @@ Think of it as: **“How the outside world talks to the app.”**
 
 - **`audit`** domain uses a **flat** layout (`models.py`, `schemas.py`, `service.py` at domain root) — same responsibilities, different folder shape.
 - **`shared/`** holds cross-cutting pieces: config, DB session, JWT, `exceptions.py`, `deps.py` — not per-entity.
+- **Stored procedures** are called from services only, and their database grants sit outside the four layers, in numbered SQL scripts. A procedure in `rpt` needs no new grant (`deevo_app` has `EXECUTE` on the schema, [../sql/dev3_15_app_login_grants.sql](../sql/dev3_15_app_login_grants.sql)). A procedure in another schema needs its own (see CONVENTIONS “Database Users”).
 - When adding a new entity: add all four files, then register the router in `api/__init__.py` and export from each `__init__.py` (see CONVENTIONS “New entity” checklist).
 
 ---
@@ -167,4 +181,5 @@ Think of it as: **“How the outside world talks to the app.”**
 ## Where to read more
 
 - Authoritative rules: [CONVENTIONS.md](CONVENTIONS.md) — Layering, Models, Schemas, API sections
-- Workflow for new endpoints: [../.cursor/skills/mtf-add-api-endpoint/SKILL.md](../.cursor/skills/mtf-add-api-endpoint/SKILL.md)
+- Workflow for new endpoints: [../.cursor/skills/mtf-add-api-endpoint/SKILL.md](../.cursor/skills/mtf-add-api-endpoint/SKILL.md) (worked example: the stores admin, `mtf/tenant/*/business_unit*`)
+- Workflow for table, procedure and grant changes: [../.cursor/skills/mtf-schema-change/SKILL.md](../.cursor/skills/mtf-schema-change/SKILL.md)

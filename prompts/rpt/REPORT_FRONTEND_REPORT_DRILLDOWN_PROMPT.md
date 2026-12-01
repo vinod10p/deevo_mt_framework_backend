@@ -11,7 +11,7 @@ endpoints or map columns in React.
 **How to use it.** Copy this file into the frontend repo (alongside the reports frontend prompt
 if it is already there). Adapt §0 to that repo. Keep the API facts (§3–§6) unchanged.
 
-Screen actions (`target_type: "screen"`) may already work (Lead add/view/edit). Do **not**
+Screen actions (`target_type: "screen"`) may already work (add / view / edit of a record). Do **not**
 rebuild that path. This prompt is **`action_type === "report"` / `target_type === "report"` only**.
 If an action click already calls resolve, extend the handler; do not add a second client.
 
@@ -246,7 +246,7 @@ its defaults only.
 - Report `permission_mode` / `report_permission` (next backend slice)
 - New backend routes or client-side column→criteria maps
 - Report→screen changes (already working)
-- Hard-coded CRM / Lead / Account report keys
+- Hard-coded report keys
 - Auto-run on a normal catalog open
 - Putting `tenant_id` on resolve or `/run`
 

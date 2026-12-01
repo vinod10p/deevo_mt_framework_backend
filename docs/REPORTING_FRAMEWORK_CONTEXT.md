@@ -2,7 +2,7 @@
 
 Read this before writing or editing any code in this project. It explains what the framework
 is, why the database is shaped the way it is, and the rules that keep "generic" actually
-generic as new reports get added. The SQL in this folder ([rpt_schema_v5.sql](rpt_schema_v5.sql))
+generic as new reports get added. The SQL in this folder ([rpt_schema_v5.sql](../sql/rpt_schema_v5.sql))
 is the source of truth for exact DDL — this document explains the *why* behind it and the
 architecture that sits on top of it. The endpoint-by-endpoint API spec (rules, error codes,
 request/response shapes, build order) is [prompts/rpt/REPORT_API_PROMPT.md](../prompts/rpt/REPORT_API_PROMPT.md).
@@ -23,7 +23,7 @@ its own auth/tenant model.
 
 ## 2. The `rpt` schema — four tables
 
-All DDL is in [rpt_schema_v5.sql](rpt_schema_v5.sql). Summary of what each table is for and
+All DDL is in [rpt_schema_v5.sql](../sql/rpt_schema_v5.sql). Summary of what each table is for and
 the non-obvious design decisions behind it:
 
 ### `report_definition` — the report registry
@@ -195,6 +195,31 @@ tables (to serve metadata to the frontend). `report_saved_view` is the opposite 
 genuinely end-user-facing, needs full CRUD with the scope-based authorization described
 above (except System views, which are SQL-authored in V1).
 
+**How a report ships:** one rerunnable SQL script in `sql/` holding the proc, its metadata rows
+and its role grants (framework samples: [../sql/rpt_seed_sample_report.sql](../sql/rpt_seed_sample_report.sql);
+step by step: [../prompts/rpt/NEW_REPORT_PROMPT.md](../prompts/rpt/NEW_REPORT_PROMPT.md)). It is
+a schema change, so the `mtf-schema-change` Cursor skill applies — including its grant step.
+
+### Who may run the procs
+
+The execution engine runs procs as the application login, `deevo_app`, not as the owner. That
+login has `EXECUTE` on the whole `rpt` schema
+([../sql/dev3_15_app_login_grants.sql](../sql/dev3_15_app_login_grants.sql)), so a new
+`rpt.usp_*` proc needs no grant. A proc kept in a product schema needs that schema
+to grant `EXECUTE` to the login that runs it. A missing grant fails as SQL error 229, which the
+API returns as `REPORT_EXECUTION_FAILED`. It stays hidden when you develop as the owner login,
+so check the grant as `deevo_app` before shipping:
+
+```sql
+EXECUTE AS USER = 'deevo_app';
+SELECT HAS_PERMS_BY_NAME('rpt.usp_customer_list', 'OBJECT', 'EXECUTE');  -- 1 = allowed
+REVERT;
+```
+
+A test that impersonates `deevo_app` must run `REVERT` and then discard the connection: a
+rollback does not undo `EXECUTE AS`, and a pooled connection left impersonating makes later
+report tests fail with "EXECUTE permission was denied".
+
 ## 4. Request flow — running a report end to end
 
 1. Frontend fetches `GET /api/reports/{report_key}` once — returns the resolved
@@ -249,14 +274,23 @@ exists or doesn't). Steps, in order, chosen so the "actually generic" claim gets
 rather than after a lot of code exists:
 
 1. **Done** — catalog read services + five hand-seeded sample reports
-   ([rpt_seed_sample_report.sql](rpt_seed_sample_report.sql); `GET /api/reports`,
+   ([rpt_seed_sample_report.sql](../sql/rpt_seed_sample_report.sql); `GET /api/reports`,
    `GET /api/reports/{report_key}`)
 2. **Done** — execution engine: `GET /api/reports/{report_key}/lookups/{criteria_key}` and
    `POST /api/reports/{report_key}/run`, proving the dynamic-proc-call pattern end to end
-3. Saved-view CRUD + the User → Tenant → System default resolution
-4. React generic grid + criteria panel, wired to 1–3
+3. **Done** — saved-view CRUD + the User → Tenant → System default resolution
+   (`/api/reports/{report_key}/views`, `/views/default`), plus report actions and drilldown
+4. React generic grid + criteria panel, wired to 1–3 — lives in the frontend repo; its contract
+   is [prompts/rpt/REPORT_FRONTEND_PROMPT.md](../prompts/rpt/REPORT_FRONTEND_PROMPT.md)
 5. More report procs — **no backend or frontend code changes**, just new metadata + new
    procs. If this step requires touching application code, something leaked out of the
    metadata layer and should be caught here, not later.
 
 The detailed build order for steps 2–3 is in [prompts/rpt/REPORT_API_PROMPT.md](../prompts/rpt/REPORT_API_PROMPT.md).
+
+**Not built yet:** filtering reports by store. `SESSION_CONTEXT` carries `tenant_id` and
+`user_id` only, so report procs see the whole tenant, not the session's store.
+
+**Testing:** report integration tests run on `deevo_app_dev3` (the `mtf-dev-and-test` skill has
+the full command). The 8 saved-view write tests skip by design while `rpt.report_saved_view` has
+live rows.

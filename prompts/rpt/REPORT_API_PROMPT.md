@@ -1,7 +1,7 @@
 # Backend prompt: Generic Reporting Framework API
 
 Build the FastAPI endpoints below in the `mtf.rpt` module of `deevo_mt_framework_backend`,
-on top of the `rpt` schema in [docs/rpt_schema_v5.sql](../../docs/rpt_schema_v5.sql)
+on top of the `rpt` schema in [sql/rpt_schema_v5.sql](../../sql/rpt_schema_v5.sql)
 (`report_definition`, `report_column`, `report_criteria`, `report_saved_view`).
 Design background and the *why* behind the schema:
 [docs/REPORTING_FRAMEWORK_CONTEXT.md](../../docs/REPORTING_FRAMEWORK_CONTEXT.md).
@@ -15,8 +15,8 @@ Follow this repo's conventions ([docs/CONVENTIONS.md](../../docs/CONVENTIONS.md)
 `row_version` optimistic concurrency, JWT auth, `api/` → `services/` → models layering.
 
 **Paths.** Routes below are relative to where the `rpt` router is mounted:
-`/api/reports/...` in this repo, `/api/v1/reports/...` in `deevoflow_backend`
-(which mounts `mtf.rpt.api.router` under `/api/v1`).
+`/api/reports/...` in this repo, `/api/v1/reports/...` in a host that mounts
+`mtf.rpt.api.router` under `/api/v1`.
 
 Two data-access strategies, not one:
 - **Catalog endpoints** (`/reports`, `/reports/{report_key}`, `/views*`) — known, fixed
@@ -210,8 +210,8 @@ BEGIN
 END
 ```
 
-Framework-level sample procs live in [docs/rpt_seed_sample_report.sql](../../docs/rpt_seed_sample_report.sql).
-Product-specific report procs (e.g. DeevoFlow CRM reports) live in that product's repo.
+Framework-level sample procs live in [sql/rpt_seed_sample_report.sql](../../sql/rpt_seed_sample_report.sql).
+Product-specific report procs live in that product's repo.
 
 ---
 
@@ -419,7 +419,7 @@ Build the shared foundation once, then layer the endpoints on top:
 
 1. ✅ **Proc contract**: update sample/product procs to the signatures above
    (`TOP (@MaxRows + 1)`, lookup `@SearchText`/`@Values`/`@MaxRows`). Done for the
-   framework samples; DeevoFlow procs are updated in that repo.
+   framework samples; product procs are updated in their own repos.
 2. ✅ **Shared errors**: `validation_error()` (422 + `fields`) and `internal_error()`
    (500, generic message, logged) in `mtf.shared.exceptions`.
 3. ✅ **Execution infrastructure** (`mtf/rpt/execution/`): `open_report_connection()`

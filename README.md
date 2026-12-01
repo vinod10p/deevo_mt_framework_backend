@@ -5,7 +5,7 @@ FastAPI backend library (`mtf`) for multi-tenant products: authentication, tenan
 **Author:** Vinod Jain  
 **Copyright:** [Deevolight LLC](LICENSE) (MIT License)
 
-This repository is the framework, not a CRM. Product backends such as DeevoFlow depend on the `mtf` package, mount its routers, seed report and screen rows, and implement their own entity APIs (Lead, Account, …).
+This repository is the framework, not a product. A host backend depends on the `mtf` package, mounts its routers, seeds report and screen rows, and implements its own entity APIs (orders, customers, …). See [docs/framework_guide.md](docs/framework_guide.md).
 
 ## What it provides
 
@@ -23,14 +23,14 @@ Tenant identity always comes from the JWT, never from the client body. Public (n
 
 ## What it does not provide
 
-- Product tables or CRUD (`crm.lead`, invoices, …)
+- Product tables or CRUD (orders, invoices, …)
 - Dynamic SQL generated from screen metadata
 - Alembic migrations — DDL is applied in SSMS (`deevo_ddl`); the app uses `deevo_app`
 
 ## How a product uses it
 
 1. Depend on `deevo-mt-framework-backend` (local: path/editable; Azure: the version on `main`).
-2. Apply framework SQL: [docs/database_schema_v1.sql](docs/database_schema_v1.sql) (auth, tenant, audit), [docs/rpt_schema_v5.sql](docs/rpt_schema_v5.sql), [docs/txn_schema_v2.sql](docs/txn_schema_v2.sql).
+2. Apply framework SQL: [sql/database_schema_v1.sql](sql/database_schema_v1.sql) (auth, tenant, audit), [sql/rpt_schema_v5.sql](sql/rpt_schema_v5.sql), [sql/txn_schema_v2.sql](sql/txn_schema_v2.sql).
 3. Mount the routers (products often use prefix `/api/v1`):
 
 ```python
@@ -44,7 +44,7 @@ app.include_router(mtf_txn_router, prefix="/api/v1")
 
 4. Seed `rpt.*` and `txn.*` for each report and screen. Implement entity GET/POST/PATCH/DELETE yourself; gate writes with `require_screen_permission("your_screen_key", "view"|"add"|"edit"|"delete")`. If the tenant has `rbac.screens=on`, the helper checks `screen.{key}.{action}` only; otherwise it falls back to `txn.screen_permission`.
 
-Sample system reports: [docs/rpt_seed_sample_report.sql](docs/rpt_seed_sample_report.sql).
+Sample system reports: [sql/rpt_seed_sample_report.sql](sql/rpt_seed_sample_report.sql).
 
 ## Requirements
 
@@ -73,7 +73,7 @@ Stop with Ctrl+C. If port 8000 is already in use: `kill $(lsof -t -iTCP:8000 -sT
 
 ```bash
 DEEVO_SKIP_DB_TESTS=1 uv run pytest -m "not integration" -v   # unit only
-uv run pytest -m integration -v                                 # needs live SQL Server
+uv run pytest -m integration -v                                 # needs live SQL Server (deevo_app_dev3; see mtf-dev-and-test)
 uv run ruff check mtf tests main.py
 ```
 
@@ -99,7 +99,7 @@ mtf/           # installable package
   txn/         # generic screen metadata
 tests/
 docs/          # conventions, DDL, design
-prompts/       # API/frontend contracts for product apps
+prompts/       # API and frontend contracts; prompts/hosts/ holds tasks for specific host apps
 main.py        # standalone server used in development
 ```
 
@@ -107,7 +107,8 @@ main.py        # standalone server used in development
 
 | Doc | For |
 |-----|-----|
-| [docs/CONVENTIONS.md](docs/CONVENTIONS.md) | Coding rules (IDs, errors, JWT, SQL) |
+| [docs/framework_guide.md](docs/framework_guide.md) | Using the framework from a host backend |
+| [docs/CONVENTIONS.md](docs/CONVENTIONS.md) | Coding rules (IDs, errors, JWT, SQL, database users) |
 | [docs/LAYERING.md](docs/LAYERING.md) | `api` → `services` → models |
 | [docs/REPORTING_FRAMEWORK_CONTEXT.md](docs/REPORTING_FRAMEWORK_CONTEXT.md) | Report writer design |
 | [prompts/rpt/REPORT_API_PROMPT.md](prompts/rpt/REPORT_API_PROMPT.md) | Report HTTP contract |
@@ -116,4 +117,14 @@ main.py        # standalone server used in development
 | [prompts/txn/TRANSACTION_FRONTEND_PROMPT.md](prompts/txn/TRANSACTION_FRONTEND_PROMPT.md) | Transaction-screen React contract |
 | [LICENSE](LICENSE) | MIT |
 
-Cursor rules and skills (for contributors using Cursor) live in [`.cursor/`](.cursor/). See [docs/AI_SKILLS.md](docs/AI_SKILLS.md).
+## Cursor rules and skills
+
+For contributors using Cursor. They live in [`.cursor/`](.cursor/); the rationale is in
+[docs/AI_SKILLS.md](docs/AI_SKILLS.md).
+
+| File | Use it for |
+|-----|-----|
+| [`.cursor/rules/mtf-python.mdc`](.cursor/rules/mtf-python.mdc) | Applied when editing `mtf/**/*.py`: layering, ids, errors, schemas, tenant and store from the token, `Model.new` and audit rows |
+| [`mtf-schema-change`](.cursor/skills/mtf-schema-change/SKILL.md) | A table, column or stored-procedure change: numbered `sql/dev3_NN_*.sql` script, **grants for `deevo_app`** (checked as that login), DDL files, models, schemas, services, tests |
+| [`mtf-add-api-endpoint`](.cursor/skills/mtf-add-api-endpoint/SKILL.md) | A new route: schemas, service (`Model.new`, audit, `commit_or_conflict`), router, `require_permission`, store-aware dependencies, permission seed, tests, frontend prompt |
+| [`mtf-dev-and-test`](.cursor/skills/mtf-dev-and-test/SKILL.md) | Running the server and tests: the dev3 integration run and its exclusions, staff test logins with a store, the `deevo_app` login caveat |

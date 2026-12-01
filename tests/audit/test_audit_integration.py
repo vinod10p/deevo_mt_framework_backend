@@ -315,11 +315,17 @@ def _execute_as_deevo_app(sql: str, **params: object) -> None:
     """
     with engine.connect() as conn:
         trans = conn.begin()
+        conn.execute(text("EXECUTE AS USER = 'deevo_app'"))
         try:
-            conn.execute(text("EXECUTE AS USER = 'deevo_app'"))
             conn.execute(text(sql), params)
         finally:
-            trans.rollback()
+            # A rollback does not undo EXECUTE AS: revert explicitly, then discard the
+            # connection, so no later test runs as deevo_app.
+            try:
+                trans.rollback()
+                conn.execute(text("REVERT"))
+            finally:
+                conn.invalidate()
 
 
 def test_app_role_cannot_update_or_delete_audit_log(

@@ -10,6 +10,14 @@ store, and their permissions follow the store. That work is finished in
 This prompt makes `deevo_api` run that version. The routes come from `mtf`, so most of the work
 is **checking**, not new code.
 
+> **Update — Nov 28, 2026 (backend step 11): store access separate from roles.** A staff
+> member now has an explicit **list of stores** (`auth.tenant_user_business_unit`, edited
+> through `/tenant/users`) and **tenant-level roles**: a role assigned without a store is held
+> at the root and applies in every one of their stores. Tenant admins reach every store and are
+> the only ones who may open "All stores". If the rest of this prompt is already done, check
+> only the step 11 rows in §3 and §4, the §5 test note and smoke-test steps 6–7. Database
+> script `dev3_16_store_access.sql` is already applied on dev3.
+
 Do **not** change `deevo_mt_framework_backend` from here. Do **not** add proxy or wrapper routes for
 the new `mtf` endpoints. If something in `mtf` itself is wrong, stop and say so.
 
@@ -64,6 +72,16 @@ So on dev3:
 schemas, and report them.** The database migration for them is a separate task; do not create
 those tables from Python.
 
+**Database login.** Check which login `{ENV}` connects with (`DEEVO_MSSQL_USER` / `DB_USER`):
+
+- In dev3, the restricted login `deevo_app` now has EXECUTE on the `rpt` schema
+  (`sql/dev3_15_app_login_grants.sql`, applied Nov 28, 2026). Before that, every report and
+  lookup failed under it with error 229 ("The EXECUTE permission was denied").
+- That script grants **only** `rpt`. dev2 granted EXECUTE on the whole database. If `deevo_api`
+  calls stored procedures in its own schemas, list them. Run as `deevo_app` they fail on dev3
+  until those schemas are given their own grant. Report the list; don't grant from here.
+- If `{ENV}` connects as the owner login, these gaps stay hidden. Say which login is used.
+
 ## 3. Routes the React app will call — confirm they are mounted
 
 These live in `mtf`'s existing routers, so mounting those routers is enough. Check
@@ -76,8 +94,9 @@ These live in `mtf`'s existing routers, so mounting those routers is enough. Che
 | `POST {API_PREFIX}/auth/session/business-unit` | **New** — switch store (`{"business_unit_code": "…"}`), returns a new token pair |
 | `POST {API_PREFIX}/auth/browser/session/business-unit` | **New** — browser variant (refresh token in the cookie) |
 | `GET {API_PREFIX}/auth/me` | Gains `business_unit`, `multi_store`, `business_units` |
-| `POST {API_PREFIX}/tenant/users/{user_id}/roles` | Body gains optional `business_unit_id` |
-| `DELETE {API_PREFIX}/tenant/users/{user_id}/roles/{role_id}` | Gains query `?business_unit_id=` |
+| `POST {API_PREFIX}/tenant/users`, `PATCH {API_PREFIX}/tenant/users/{user_id}` | **Step 11:** body gains `business_unit_ids` (the user's stores) next to `default_business_unit_id`; the user rows also return `business_unit_ids` and `all_business_units` |
+| `POST {API_PREFIX}/tenant/users/{user_id}/roles` | Body gains optional `business_unit_id`. **Step 11:** normally left out — the role is held at the root and applies in every store the user has |
+| `DELETE {API_PREFIX}/tenant/users/{user_id}/roles/{role_id}` | Gains query `?business_unit_id=` (only for a role held at one store) |
 
 If `deevo_api` has **any of these**, update them; otherwise there is nothing to do here:
 
@@ -103,8 +122,10 @@ Search `deevo_api` for each name below. Change only what the search finds.
 | `invite_token` on `TenantUser` | The plain-text column was dropped in dev3 and removed from the model. dev3 keeps `invite_token_hash`, but `mtf` does not map it | Remove the use. If `deevo_api` really needs invites, stop and report it; mapping `invite_token_hash` is an `mtf` change |
 | `append_audit_log(` | New optional `business_unit_id`; defaults to the actor's unit, else the tenant root | Nothing, unless you log for a different tenant than the actor's |
 | `create_access_token(` | New optional keyword `business_unit_id` | Nothing |
-| Direct inserts into `mtf` tables: `tenant_user`, `tenant_account_user`, `role`, `user_role`, `role_report`, `tenant_account`, `tenant_account_address`, `tenant_setting`, `screen_field_config`, `screen_permission`, `report_definition`, `report_saved_view`, `session`, `audit_log` | dev3 rejects rows without `business_unit_id` (`NOT NULL` or a check) | Prefer `mtf` services. If you must insert, use `mtf.tenant.business_units.root_unit_id(db, tenant_id)`, or `membership_units(...)` for staff memberships, and the `Model.new(by=…)` constructor |
-| `user_role` rows for **custom** roles | Held at a **store**, not the root (only tenant-wide `tenant_admin` sits at the root) | Assign through `POST /tenant/users/{id}/roles`, or use the user's default store |
+| Direct inserts into `mtf` tables: `tenant_user`, `tenant_user_business_unit`, `tenant_account_user`, `role`, `user_role`, `role_report`, `tenant_account`, `tenant_account_address`, `tenant_setting`, `screen_field_config`, `screen_permission`, `report_definition`, `report_saved_view`, `session`, `audit_log` | dev3 rejects rows without `business_unit_id` (`NOT NULL` or a check) | Prefer `mtf` services. If you must insert, use `mtf.tenant.business_units.root_unit_id(db, tenant_id)`, or `membership_units(...)` for staff memberships, and the `Model.new(by=…)` constructor |
+| `user_role` rows for **custom** roles | **Step 11:** held at the **root** and applied in every store the user can use (`dev3_16` moved existing ones back) | Assign through `POST /tenant/users/{id}/roles` without a store |
+| Code that decides which stores a staff user may use (from role rows, the default store or `MAIN`) | **Step 11:** access is the user's store list, or every store for tenant admins; there is no `MAIN` fallback. `BusinessUnitService.default_store_id` was removed | Use `BusinessUnitService(db).allowed_units_for_staff(tenant_id, user_id)` or `list_open_to_staff(...)` |
+| Staff memberships created outside `mtf`'s services | **Step 11:** a membership without a store-list row can't log in | Create staff through `/tenant/users` (or `TenantUserService`), which writes the list |
 
 `deevo_api`'s **own** tables (CRM, workflow …) do **not** get `business_unit_id` in this prompt.
 That is part of their dev3 migration.
@@ -112,7 +133,11 @@ That is part of their dev3 migration.
 ## 5. Tests in `deevo_api`
 
 - Any test that logs in as **tenant staff** must send `"business_unit_code": "MAIN"`. Every new
-  staff member can use `MAIN`.
+  staff member can use `MAIN`: created without `business_unit_ids`, their list is their default
+  store, which is the first store (`MAIN`).
+- **Step 11:** tests that gave a member access to a store by assigning a role there must give
+  the store through `business_unit_ids` on `/tenant/users` instead; a role at a store the user
+  doesn't have is now `409`.
 - Tests that log in as portal or system users are unchanged.
 - Fixtures that create tenants: onboarding now also creates the root unit `COMPANY` and the store
   `MAIN`. Do not insert tenants by hand.
@@ -130,10 +155,19 @@ That is part of their dev3 migration.
    admin → `200` and `business_unit_type: "root"`. With `"NOPE"` → `401`,
    `You don't have access to this store`.
 5. `POST {API_PREFIX}/auth/refresh` → `200` with the same store.
+6. **Step 11:** as the admin, create a member with `business_unit_ids` = [MAIN] →
+   `GET {API_PREFIX}/tenant/users/{id}` returns that list and `all_business_units: false`; the
+   member logs in at `MAIN` (`200`) but not at `COMPANY` (`401`). The admin's own row shows
+   `all_business_units: true`.
+7. **Step 11:** assign the member a custom role without a store → its `business_unit_id` is the
+   company (root) unit.
+6. Run one report (e.g. the tenant user list) through `deevo_api` → `200` with rows, not a
+   `REPORT_EXECUTION_FAILED` error.
 
 ## 7. Report back
 
-- the `mtf` version installed and the database in use;
+- the `mtf` version installed, the database in use and the login it connects with;
+- any `deevo_api` stored procedures outside `rpt` (they need their own EXECUTE grant on dev3);
 - each item from §3 and §4 found, and what was changed;
 - the §2 list of `deevo_api` modules that need the not-yet-migrated schemas;
 - test results, with the §2 failures separated out;

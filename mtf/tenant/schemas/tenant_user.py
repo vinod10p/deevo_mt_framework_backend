@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 TenantUserRole = Literal["admin", "member"]
+StoreId = Annotated[str, Field(min_length=26, max_length=26)]
 
 
 class TenantUserCreate(BaseModel):
@@ -16,6 +17,11 @@ class TenantUserCreate(BaseModel):
     email: Annotated[EmailStr, Field(max_length=255)]
     password: Annotated[str | None, Field(default=None, min_length=8, max_length=255)] = None
     role: TenantUserRole
+    #: Store the member starts at (an active store). Omitted: the tenant's first store.
+    default_business_unit_id: Annotated[str | None, Field(min_length=26, max_length=26)] = None
+    #: Stores the member may use (active stores; the default among them). Omitted: the
+    #: default store only. Ignored for access by tenant admins, who reach every store.
+    business_unit_ids: list[StoreId] | None = None
 
     first_name: Annotated[str | None, Field(max_length=100)] = None
     last_name: Annotated[str | None, Field(max_length=100)] = None
@@ -31,6 +37,9 @@ class TenantUserUpdate(BaseModel):
     row_version: bytes
     role: TenantUserRole | None = None
     is_active: bool | None = None
+    default_business_unit_id: Annotated[str | None, Field(min_length=26, max_length=26)] = None
+    #: Sent: replaces the member's stores. Omitted: unchanged.
+    business_unit_ids: list[StoreId] | None = None
     password: str | None = Field(default=None, min_length=8, max_length=255)
     first_name: Annotated[str | None, Field(max_length=100)] = None
     last_name: Annotated[str | None, Field(max_length=100)] = None
@@ -58,6 +67,10 @@ class TenantUserRead(BaseModel):
 
     role: str
     is_active: bool
+    default_business_unit_id: str | None = None
+    #: The member's stores (sort order). Tenant admins reach every store regardless.
+    business_unit_ids: list[str] = []
+    all_business_units: bool = False
     joined_at: datetime | None
     invited_at: datetime | None
 

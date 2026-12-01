@@ -3,7 +3,7 @@ Yes. The two documents are enough as architecture/reference material, but I woul
 The two documents cover the important design decisions:
 
 * Architecture document — what the generic transaction framework is, metadata tables, permissions, lookups, report integration, and boundaries.
-* Backend API Design — how FastAPI should implement permissions, metadata, Lead CRUD, lookups, concurrency, tenant isolation, errors, and report actions.
+* Backend API Design — how FastAPI should implement permissions, metadata, entity CRUD, lookups, concurrency, tenant isolation, errors, and report actions.
 
 What is still useful is a Cursor implementation prompt that tells Cursor how to work with your existing codebase. That prompt should explicitly say: do not redesign V1, inspect existing patterns first, follow current project structure/naming/auth/database conventions, implement only the requested step, and ask before making architectural changes.
 
@@ -15,13 +15,13 @@ I recommend working through Cursor in this order:
 4. Screen Metadata API — implement only:
     GET /api/v1/screens/{screen_key}
     Include tenant overrides, permissions, sections, fields, lookup metadata, required-field hiding protection, and tests.
-5. First lookup API — preferably whichever lookup the Lead screen actually needs.
-6. Lead GET, then separately Lead POST, PATCH, and DELETE. I would not ask Cursor to implement all four at once because tenant validation, mass assignment, audit, and row-version handling deserve individual review.
+5. First lookup API — preferably whichever lookup the first entity screen actually needs.
+6. Entity GET, then separately POST, PATCH, and DELETE. I would not ask Cursor to implement all four at once because tenant validation, mass assignment, audit, and row-version handling deserve individual review.
 7. Only after the backend is tested should we move to the React generic transaction screen.
    Frontend contract: [TRANSACTION_FRONTEND_PROMPT.md](TRANSACTION_FRONTEND_PROMPT.md).
 
-DeevoFlow product implementation (Lead seed, lookups, envelope CRUD) is a **separate**
-Cursor workspace. Prompt: [DEEVOFLOW_LEAD_SCREEN.md](DEEVOFLOW_LEAD_SCREEN.md).
+The product side (screen seed, lookups, envelope CRUD) is done in the host's own workspace.
+One host's worked example: [DEEVOFLOW_LEAD_SCREEN.md](../hosts/deevoflow/DEEVOFLOW_LEAD_SCREEN.md).
 
 A useful master instruction to put into Cursor at the beginning would be:
 

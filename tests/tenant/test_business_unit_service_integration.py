@@ -1,9 +1,9 @@
-"""Login-store rules against dev3 (live SQL Server): code matching and real role rows.
+"""Login-store rules against dev3 (live SQL Server): code matching and real store lists.
 
 Two tenants: ``home`` has COMPANY (root), MAIN, MAYFAIR, KNIGHTSBRIDGE, an inactive CLOSED
 and a deleted GONE; ``other`` has BONDST. Staff of ``home``: an admin (``tenant_admin`` at
-root), a member with no roles, the same with no default store, and a member with a role
-at KNIGHTSBRIDGE only.
+root), a member whose list is their default store (MAIN), a member with an empty list, and a
+member listed at KNIGHTSBRIDGE only.
 """
 
 from __future__ import annotations
@@ -14,15 +14,13 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 
 from main import app
-from mtf.auth.models.tenant_user import TenantUser
 from mtf.shared.database import SessionLocal
 from mtf.shared.deps import CurrentUser, get_current_user
 from mtf.tenant.models.business_unit import BusinessUnit
 from mtf.tenant.services.business_unit_service import BusinessUnitService, StoreAccessError
-from tests.business_unit_fixtures import add_stores, grant_store_role
+from tests.business_unit_fixtures import add_stores, set_store_access
 from tests.cleanup import (
     SEEDED_SYSTEM_USER_ID,
     soft_delete_tenant_roles,
@@ -78,13 +76,11 @@ def world(client: TestClient) -> Iterator[dict[str, str]]:
         ]
         add_stores(other, "BONDST")
         stores = add_stores(home, "MAYFAIR", "KNIGHTSBRIDGE", "CLOSED", "GONE")
-        grant_store_role(home, store_member, stores["KNIGHTSBRIDGE"])
+        set_store_access(home, store_member, stores["KNIGHTSBRIDGE"])
+        set_store_access(home, unplaced)
         with SessionLocal() as db:
             db.get_one(BusinessUnit, stores["CLOSED"]).is_active = False
             db.get_one(BusinessUnit, stores["GONE"]).mark_deleted(BY)
-            db.scalars(
-                select(TenantUser).where(TenantUser.user_id == unplaced)
-            ).one().default_business_unit_id = None
             db.commit()
         yield {
             "home": home,
@@ -114,7 +110,7 @@ def _resolve(world: dict[str, str], user: str, code: str) -> str:
 @pytest.mark.parametrize(
     ("user", "code", "expected"),
     [
-        # Root role: any active store, or the root code for "All stores".
+        # Tenant admin: any active store, or the root code for "All stores".
         ("admin", "MAYFAIR", "MAYFAIR"),
         ("admin", "  mayfair ", "MAYFAIR"),
         ("admin", "company", "COMPANY"),
@@ -123,14 +119,14 @@ def _resolve(world: dict[str, str], user: str, code: str) -> str:
         ("admin", "BONDST", "store_denied"),
         ("admin", "NOPE", "store_denied"),
         ("admin", " ", "store_required"),
-        # Member with no roles: their default store (MAIN) only.
+        # Member listed at their default store (MAIN) only.
         ("member", "main", "MAIN"),
         ("member", "MAYFAIR", "store_denied"),
         ("member", "COMPANY", "store_denied"),
-        # No default store: the store coded MAIN.
-        ("unplaced", "MAIN", "MAIN"),
+        # Empty list: no store at all (no MAIN fallback any more).
+        ("unplaced", "MAIN", "store_denied"),
         ("unplaced", "MAYFAIR", "store_denied"),
-        # Role at one store: that store only, never the root.
+        # Listed at one store: that store only, never the root.
         ("store_member", "Knightsbridge", "KNIGHTSBRIDGE"),
         ("store_member", "MAIN", "store_denied"),
         ("store_member", "COMPANY", "store_denied"),

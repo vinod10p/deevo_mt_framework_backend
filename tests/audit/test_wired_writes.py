@@ -148,6 +148,7 @@ def test_create_for_tenant_writes_user_and_membership() -> None:
         patch.object(svc, "_get_active_user_by_email", return_value=None),
         patch("mtf.auth.services.tenant_user.hash_password", return_value="hashed"),
         patch("mtf.auth.services.tenant_user.sync_tenant_user_role"),
+        patch.object(svc, "_save_store_access"),  # store list: tests/auth/test_store_access.py
     ):
         svc.create_for_tenant(
             TEST_TENANT_ID,
@@ -177,6 +178,7 @@ def test_update_for_tenant_writes_membership_and_user() -> None:
         patch.object(svc, "_membership_by_tenant_and_user", return_value=row),
         patch.object(svc, "_get_user_any", return_value=user),
         patch("mtf.auth.services.tenant_user.sync_tenant_user_role"),
+        patch.object(svc, "_save_store_access"),  # store list: tests/auth/test_store_access.py
     ):
         svc.update_for_tenant(
             TEST_TENANT_ID,

@@ -1,13 +1,13 @@
-# Prompt — Role Admin report grants (React) — CRM menu fix
+# Prompt — Role Admin report grants (React)
 
-Paste this whole file into a **Cursor chat whose workspace is `deevoflow_react`**.
+Paste this whole file into a **chat whose workspace is the frontend repo** (the staff app).
 
-This extends tenant Role Admin so admins can grant **report** access on custom roles.
-Without it, CRM list menus (Leads, Accounts, Contacts, Opportunities, Tasks) stay hidden
-even when `screen.*` permissions are ticked.
+This extends tenant Role Admin so admins can grant **report** access on custom roles. Without
+it, menu items that open a report (list pages) stay hidden even when `screen.*` permissions are
+ticked.
 
 Do **not** implement this from `deevo_mt_framework_backend`. Do **not** change the RBAC
-backend here. Do **not** implement this in `deevoflow_backend`.
+backend here. Do **not** implement this in the host backend.
 
 Parent contract: [`ROLE_ADMIN_FRONTEND_PROMPT.md`](ROLE_ADMIN_FRONTEND_PROMPT.md). Keep its
 rules (JWT tenant, gate on `api.auth.role.update`, templates read-only, grant by id).
@@ -16,25 +16,23 @@ rules (JWT tenant, gate on `api.auth.role.update`, templates read-only, grant by
 
 ## Why this exists (read before coding)
 
-CRM sidebar items are wired as **reports**, not screens:
+Menu items have a type, and each type has its own gate:
 
-| Menu label | Nav type | Gate |
+| Nav item type | Opens | Gate |
 |---|---|---|
-| Leads / Accounts / Contacts / Opportunities / Tasks | `item_type=report` | `role_report.can_view` on `crm_*_list` |
-| Notes | `item_type=screen` | `screen.note.view` |
-| Reference Data | `item_type=screen` | `menu.crm_lookups.view` |
+| `item_type=report` | A list / report page | `role_report.can_view` on that report |
+| `item_type=screen` | A screen or settings page | a `screen.*` or `menu.*` permission |
 
-**Add / Edit / View** buttons on a list report are separate: they navigate to `txn.screen`
-and need **screen** grants (`screen.lead.create`, `screen.lead.view`, `screen.lead.update`, …).
+**Add / Edit / View** buttons on a list report are separate: they open a `txn.screen` and need
+**screen** grants (for example `screen.customer.create`, `screen.customer.view`,
+`screen.customer.update`).
 
-So for a CRM member role you need **both**:
+So a role that should use a list page with its buttons needs **both**:
 
-1. **Reports tab** — `can_view` (and optional `can_export`) on `crm_lead_list`,
-   `crm_account_list`, `crm_contact_list`, `crm_opportunity_list`, `crm_task_list`
-2. **Permissions grid** — `screen.{entity}.view|create|update|delete|export` (already built)
+1. **Reports tab** — `can_view` (and optional `can_export`) on the list report;
+2. **Permissions grid** — `screen.{entity}.view|create|update|delete|export` (already built).
 
-Ticking only the permission grid shows Notes (and WF menus if `menu.wf_*.view` is granted).
-It does **not** show Leads/Accounts/….
+Ticking only the permission grid shows the screen-type items, not the report-type ones.
 
 Do **not** hide or invent nav items in React. After grants change, refetch nav
 (`GET {API_BASE}/nav/modules` and module items) and `/auth/me`.
@@ -66,7 +64,7 @@ caller’s own `can_view`, so a thin admin sees **zero** rows.
    in the POST body (you may **display** `report_key` / `display_name`).
 4. Do not send `tenant_id` in query or body.
 5. Do not call system default-report APIs (`/auth/roles/.../default-reports`).
-6. Do not wrap routes under `/crm`. Call `/tenant/...` and `/nav/...` directly.
+6. Do not wrap routes under a product prefix. Call `/tenant/...` and `/nav/...` directly.
 7. After saving report grants on a role that the signed-in user holds, invalidate nav + me
    queries so the sidebar updates.
 
@@ -83,7 +81,7 @@ All require tenant JWT + `api.auth.role.update`.
 ```ts
 {
   id: string           // 26-char ULID — use this in POST
-  report_key: string   // e.g. "crm_lead_list"
+  report_key: string   // e.g. "customer_list"
   display_name: string
   description: string | null
   scope_type: "system" | "tenant"
@@ -91,7 +89,7 @@ All require tenant JWT + `api.auth.role.update`.
 ```
 
 Not filtered by the admin’s personal report access. Prefer sorting/grouping by `report_key`
-prefix (`crm_`, `tenant_`, …) in the UI.
+prefix (`tenant_`, a product prefix, …) in the UI.
 
 ### Grants on a role
 
@@ -129,33 +127,30 @@ next to the permission grid:
   - Cleared view → `DELETE` (or PATCH `can_view: false` if you prefer soft deactivate —
     prefer **DELETE** for a clean grant list)
 - Templates: same list, all controls disabled; caption that platform templates are read-only.
-- Highlight CRM list keys useful for DeevoFlow testing:
-  `crm_lead_list`, `crm_account_list`, `crm_contact_list`, `crm_opportunity_list`,
-  `crm_task_list` (optional filter chip “CRM lists”).
+- Optional: a filter chip per `report_key` prefix, so long catalogs stay easy to scan.
 
 ### Helper copy (one line under the tab)
 
-“CRM list menus need View on these reports. Add/Edit buttons still use the Permissions
-tab (`screen.*`).”
+“List menus need View on their report. Add/Edit buttons still use the Permissions tab
+(`screen.*`).”
 
 ---
 
-## 4. Verification checklist (lg / local)
+## 4. Verification checklist (local)
 
-As tenant **admin** (`api.auth.role.update`):
+As tenant **admin** (`api.auth.role.update`), with one list report and its screen seeded (here
+`customer_list` and screen `customer`):
 
-1. Open custom role `crm_member` (or create one).
-2. Permissions tab: ensure Lead/Account/Contact/Opportunity/Task/Note screen view+create+update
-   (already true for the seed role).
-3. Reports tab: enable **View** on the five `crm_*_list` reports above. Save.
-4. Assign the role to a Member (e.g. `b3@lg.com`) if not already.
-5. Log in as that member → CRM module shows Leads, Accounts, Contacts, Opportunities, Tasks,
-   and Notes.
-6. Open Leads → Add Lead visible only if `screen.lead.create` is granted; Edit/row open needs
-   `screen.lead.view` (update API needs `screen.lead.update`).
+1. Open a custom role (or create one).
+2. Permissions tab: grant `screen.customer.view`, `create` and `update`.
+3. Reports tab: enable **View** on `customer_list`. Save.
+4. Assign the role to a member if not already.
+5. Log in as that member → the module shows the Customers list item.
+6. Open it → Add visible only if `screen.customer.create` is granted; opening a row needs
+   `screen.customer.view` (the update API needs `screen.customer.update`).
 
-Member without report grants but with screen grants → Notes only (current bug).
-Member with report grants but without `screen.lead.create` → list visible, Add hidden / 403.
+Member with screen grants but no report grant → the list item is hidden.
+Member with the report grant but without `screen.customer.create` → list visible, Add hidden / 403.
 
 ---
 
@@ -171,11 +166,11 @@ Member with report grants but without `screen.lead.create` → list visible, Add
 
 ## Suggested steps (one per user message)
 
-1. **Confirm API** — `GET /tenant/reports` returns CRM list keys for an admin JWT. Stop if 404.
+1. **Confirm API** — `GET /tenant/reports` returns the report catalog for an admin JWT. Stop if 404.
 2. **Reports tab shell** — load catalog + role grants; read-only table joined by `report_id`.
 3. **Save diff** — POST / PATCH / DELETE; toasts for 403/409; refetch grants.
 4. **Nav invalidation** — after save, invalidate nav + `/auth/me` queries.
-5. **Manual verify** — grant CRM lists on `crm_member`, confirm member sidebar.
+5. **Manual verify** — the §4 checklist.
 6. Stop.
 
 ## Security checklist

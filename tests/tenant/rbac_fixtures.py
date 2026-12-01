@@ -18,10 +18,16 @@ from mtf.shared.database import SessionLocal
 from mtf.tenant.business_units import root_unit_id
 from tests.cleanup import SEEDED_SYSTEM_USER_ID
 
-#: Everything the thin ``tenant_admin`` template grants (rbac_fix_05). Members get no
-#: template at all — only the roles assigned to them.
+#: Everything the thin ``tenant_admin`` template grants (rbac_fix_05, plus store admin from
+#: dev3_14). Members get no template at all — only the roles assigned to them.
 THIN_ADMIN_PERMISSIONS = frozenset(
-    {"api.auth.role.update", "menu.admin_users.view", "menu.admin_portal_accounts.view"}
+    {
+        "api.auth.role.update",
+        "menu.admin_users.view",
+        "menu.admin_portal_accounts.view",
+        "api.tenant.business_unit.update",
+        "menu.admin_business_units.view",
+    }
 )
 
 

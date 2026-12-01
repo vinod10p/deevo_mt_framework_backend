@@ -1,21 +1,20 @@
 # Prompt — Tenant Role Admin frontend (React)
 
-Paste this whole file into a **Cursor chat whose workspace is `deevoflow_react`**.
+Paste this whole file into a **chat whose workspace is the frontend repo** (the staff app).
 
 This is the **frontend contract** for tenant Role Admin. The HTTP already lives in
-`deevo_mt_framework_backend` (`mtf/tenant/api/tenant_rbac.py`). React calls those URLs with the
-JWT. There is no DeevoFlow wrapper.
+`deevo_mt_framework_backend` (`mtf/tenant/api/tenant_rbac.py`); the host application mounts it.
+React calls those URLs with the JWT. There is no host wrapper.
 
-**Backend first.** The DeevoFlow API must already expose `GET /api/v1/tenant/permissions`.
-That check is [DEEVOFLOW_TENANT_ROLE_ADMIN.md](DEEVOFLOW_TENANT_ROLE_ADMIN.md) (workspace
-`deevoflow_backend`). If OpenAPI is missing that path, stop; do not mock it.
+**Backend first.** The host API must already expose `GET {API_BASE}/tenant/permissions`. If
+OpenAPI is missing that path, stop; do not mock it.
 
 Portal Role Admin is **later**. Do not build account/portal role screens.
 
 Adapt §0 to this repo's folder names. Keep the API facts (§3–§8) unchanged.
 
 Do **not** implement this from `deevo_mt_framework_backend`. Do **not** change the RBAC backend.
-Do **not** implement this in `deevoflow_backend`.
+Do **not** implement this in the host backend.
 
 Backend source of truth:
 
@@ -26,21 +25,21 @@ Backend source of truth:
 - `../deevo_mt_framework_backend/mtf/auth/schemas/user_role.py`
 - `../deevo_mt_framework_backend/sql/auth_rbac_seed_tenant_catalog_v1.sql`
 
-DeevoFlow already remounts tenant routes:
+The host mounts the tenant routes, for example:
 
 ```python
 from mtf.tenant.api import router as mtf_tenant_router
 app.include_router(mtf_tenant_router, prefix="/api/v1")
 ```
 
-If `/api/v1/tenant/permissions` is missing in OpenAPI, stop. Do not call MTF on port 8000 from
-this React app. Do not add a DeevoFlow proxy under `/api/v1/crm/...`.
+If `{API_BASE}/tenant/permissions` is missing in OpenAPI, stop. Call only the host's URL, never
+a separate framework port. Do not add a proxy under a product prefix.
 
 ---
 
 ## 0. Adapt before use
 
-| Placeholder | Meaning | Example (DeevoFlow React) |
+| Placeholder | Meaning | Example |
 |---|---|---|
 | `{ORIGIN}` | Host only | `http://localhost:8010` |
 | `{API_BASE}` | Origin + prefix where `mtf.tenant` is mounted | `http://localhost:8010/api/v1` |
@@ -51,8 +50,8 @@ this React app. Do not add a DeevoFlow proxy under `/api/v1/crm/...`.
 | `tenantId` | Auth-store tenant — **query keys only, never sent** | `useAuthStore().tenantId` |
 | UI kit | App components | lucide-react + shadcn + TanStack Query + Zod |
 
-**DeevoFlow React today:** staff users already exist. This work adds a Roles screen and a role
-assignment block on the user page. Do not replace membership `role` (`admin` / `member`) on
+**Assumed starting point:** a staff users page already exists. This work adds a Roles screen
+and a role assignment block on the user page. Do not replace membership `role` (`admin` / `member`) on
 create/update user.
 
 ---
@@ -166,12 +165,12 @@ No query params. No pagination. Ordered `module_code`, `sort_order`, `resource_n
 [
   {
     "id": "01JRACMTFPM000000000000001",
-    "code": "screen.lead.view",
+    "code": "screen.customer.view",
     "resource_type": "screen",
-    "resource_code": "lead",
+    "resource_code": "customer",
     "action": "view",
-    "module_code": "CRM",
-    "resource_name": "Lead",
+    "module_code": "SALES",
+    "resource_name": "Customer",
     "sort_order": 10
   }
 ]
@@ -182,19 +181,15 @@ No query params. No pagination. Ordered `module_code`, `sort_order`, `resource_n
 | `id` | POST body `permission_id` (26-char ULID) |
 | `code` | Debug / a11y only. Do not parse it to invent rows |
 | `resource_type` | `screen` \| `menu` \| `api` — optional badge |
-| `resource_code` | Group key inside a module (e.g. `lead`) |
+| `resource_code` | Group key inside a module (e.g. `customer`) |
 | `action` | Checkbox column: `view` `create` `update` `delete` `export` (also `import` `approve` if present) |
-| `module_code` | Section header (`CRM`, `WF`, `GENERAL`). Already uppercase |
-| `resource_name` | Row label (`Lead`, `Inbox`) |
+| `module_code` | Section header (e.g. `SALES`, `GENERAL`). Already uppercase |
+| `resource_name` | Row label (e.g. `Customer`) |
 | `sort_order` | Row order inside the module. Keep API order |
 
-**Seeded tenant rows you should see (do not hard-code the list; still render unknown modules):**
-
-| `module_code` | Resources | Actions |
-|---|---|---|
-| `CRM` | Lead, Account, Contact, Opportunity, Task, Note | view, create, update, delete, export |
-| `WF` | Inbox / Mine / All / Templates (`menu.wf_*.view`) | view |
-| `GENERAL` | Role admin (`api.auth.role.update`) | update |
+**Rows come from the host's seed.** The framework always seeds `GENERAL` → Role admin
+(`api.auth.role.update`, action `update`) and the admin menus; every product module the host
+seeds adds its own section. Do not hard-code the list; render unknown modules too.
 
 `api.system.role.update` is **not** in this catalog (`is_tenant_grantable=0`).
 
@@ -212,7 +207,7 @@ Returns platform tenant templates **and** this tenant's custom roles. Ordered
 | Field | Use |
 |---|---|
 | `id` | Path id. React key |
-| `code` | Stable key (`tenant_admin`, `sales_lead`) |
+| `code` | Stable key (`tenant_admin`, `sales_clerk`) |
 | `name` | List label |
 | `is_system` | `true` → Template, read-only |
 | `tenant_id` | `null` on templates; your tenant on custom |
@@ -224,7 +219,7 @@ Returns platform tenant templates **and** this tenant's custom roles. Ordered
 `POST {API_BASE}/tenant/roles` → **201**
 
 ```json
-{ "code": "sales_lead", "name": "Sales Lead", "description": null }
+{ "code": "sales_clerk", "name": "Sales Clerk", "description": null }
 ```
 
 `code` must match `^[a-z][a-z0-9_]*$`. Duplicate in this tenant → **409 `AUTH_ROLE_CONFLICT`**.
@@ -312,11 +307,16 @@ separate multi-select of `GET /tenant/roles`. Dual-write maps **`admin` → `ten
 only; **`member` gets no template** (product access comes only from assigned custom roles).
 Do not offer a control that removes `tenant_admin` while membership is still `admin`.
 
+**Stores (business units).** Roles are assigned once, without a store, and apply in every store
+the user can use; the user's stores are a separate field on the user form. Both are in
+[`../tenant/BUSINESS_UNIT_FRONTEND_PROMPT.md`](../tenant/BUSINESS_UNIT_FRONTEND_PROMPT.md) §8.
 
-## 8. Report grants (required for CRM list menus)
+---
 
-CRM Leads/Accounts/Contacts/Opportunities/Tasks are **nav report items**. Screen ticks alone
-do not show them. Build the Reports tab using
+## 8. Report grants (required for report menu items)
+
+Menu items of type `report` (list pages) are shown only when the role has `can_view` on that
+report. Screen ticks alone do not show them. Build the Reports tab using
 [`ROLE_ADMIN_REPORT_GRANTS_FRONTEND_PROMPT.md`](ROLE_ADMIN_REPORT_GRANTS_FRONTEND_PROMPT.md).
 
 Summary:
@@ -351,7 +351,7 @@ Do not use `{API_BASE}/auth/roles/{id}/default-reports`.
 - Add "Roles" chips from `GET /users/{id}/roles` joined to `GET /roles`.
 - Add/remove with POST/DELETE. `tenant_admin` from dual-write should look locked; it changes
   only through membership `admin` ↔ `member`. Members start with zero roles until you assign
-  custom ones (e.g. CRM).
+  custom ones.
 
 ---
 
@@ -365,7 +365,7 @@ Do not use `{API_BASE}/auth/roles/{id}/default-reports`.
 - Hiding nav items yourself from `permissions[]` (the nav API already does it).
 - Dropping `tenant_user.role`.
 - A "default Member permissions" switch (retired — members never get `tenant_member`).
-- Wrapping these routes in DeevoFlow.
+- Wrapping these routes in the host backend.
 
 ---
 

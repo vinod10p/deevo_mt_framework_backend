@@ -24,13 +24,13 @@ Update this file when the **current step** or **scope** changes.
 | Item | Decision |
 |------|----------|
 | **Tables** | Already exist on SQL Server — created and managed in **SSMS** |
-| **Canonical DDL** | [database_schema_v1.sql](database_schema_v1.sql) — SSMS export for `deevo_app_dev2` (v1) |
+| **Canonical DDL** | [database_schema_v1.sql](../sql/database_schema_v1.sql) — SSMS export for `deevo_app_dev2` (v1) |
 | **ORM role** | SQLAlchemy models must **match** live DDL (not the other way around) |
 | **Alembic** | **Not used** in this repo for v1 — schema changes are scripts you run in SSMS |
-| **Runtime user** | `deevo_app` (read/write, no DDL) via `.env` |
+| **Runtime user** | `deevo_app` via `.env`: read/write on the framework schemas, `EXECUTE` on schema `rpt` only ([../sql/dev3_15_app_login_grants.sql](../sql/dev3_15_app_login_grants.sql)), append-only on `audit.audit_log`, no DDL |
 | **DDL user** | `deevo_ddl` only when you execute change scripts in SSMS (never in the app) |
 
-When you change a table in SSMS, update [database_schema_v1.sql](database_schema_v1.sql) (or add `database_schema_v2.sql`) and the matching `mtf/**/models` (and schemas/services) in the same change.
+When you change a table in SSMS, update [database_schema_v1.sql](../sql/database_schema_v1.sql) (or add `database_schema_v2.sql`) and the matching `mtf/**/models` (and schemas/services) in the same change.
 
 ---
 
@@ -51,7 +51,7 @@ Update statuses as work progresses.
 | 8 | `tenant/` services | ✅ Done |
 | 9 | `auth/` + `tenant/` API routers | ✅ Done |
 | 10 | `audit/` — models, schemas, service, router | 🔄 In progress |
-| 11 | Verify SQLAlchemy models match [database_schema_v1.sql](database_schema_v1.sql) / SSMS | ⬜ Pending |
+| 11 | Verify SQLAlchemy models match [database_schema_v1.sql](../sql/database_schema_v1.sql) / SSMS | ⬜ Pending |
 | 12 | `main.py` — app entry, CORS, mount routers, `GET /health` | ✅ Done |
 | 13 | Tests — `conftest`, auth, tenant, audit (+ `@pytest.mark.integration`) | ⬜ Pending |
 | 14 | `rpt/` Phase 1 — report catalog read service (`GET /api/reports`, `GET /api/reports/{report_key}`) | ✅ Done |
@@ -75,7 +75,11 @@ Update statuses as work progresses.
 | 32 | `nav/` — `GET /api/nav/modules` and `GET /api/nav/modules/{module_code}/items` | ✅ Done |
 | 33 | RBAC v3 — fail-closed `rbac.screens=on` one-way tenant flag | ✅ Done |
 | 34 | RBAC v3 — React Role Admin prompt (`prompts/auth/ROLE_ADMIN_FRONTEND_PROMPT.md`) | ✅ Done |
-| 35 | RBAC v3 — DeevoFlow tenant Role Admin backend prompt | ✅ Done |
+| 35 | RBAC v3 — tenant Role Admin mount prompt for a host backend | ✅ Done |
+| 36 | Business units (stores) on `deevo_app_dev3` — [../prompts/tenant/BUSINESS_UNIT_BACKEND_PROMPT.md](../prompts/tenant/BUSINESS_UNIT_BACKEND_PROMPT.md) steps 0–10 | ✅ Done (branch `dev/bu`) |
+| 37 | `deevo_app` may run report procedures on dev3 (`dev3_15`: `EXECUTE` on `rpt`) | ✅ Done |
+| 38 | Docs, prompts and Cursor skills made product-neutral; host-specific prompts moved to [`../prompts/hosts/`](../prompts/hosts/) | ✅ Done |
+| 39 | Cursor rule and skills updated: grant step in `mtf-schema-change`, current service / auth / test patterns in `mtf-add-api-endpoint`, dev3 run in `mtf-dev-and-test` | ✅ Done |
 
 ---
 
@@ -87,15 +91,15 @@ Update statuses as work progresses.
 |---------------|-----------|--------|
 | `mtf/shared` | — | config, database, security, deps, exceptions, schemas |
 | `mtf/auth` | `auth` | `app_user`, `session`, `tenant_user`, `tenant_account_user`, `permission`, `role`, `role_permission`, `user_role`, `role_report`, `default_role_report` (DDL: [../sql/auth_rbac_schema_v3.sql](../sql/auth_rbac_schema_v3.sql); tenant integrity: [../sql/rbac_fix_01_tenant_integrity.sql](../sql/rbac_fix_01_tenant_integrity.sql); catalog columns: [../sql/rbac_fix_02_permission_catalog.sql](../sql/rbac_fix_02_permission_catalog.sql)) |
-| `mtf/tenant` | `tenant` | `tenant`, `tenant_setting`, `tenant_account`, `tenant_account_address` |
+| `mtf/tenant` | `tenant`, `email` | `tenant`, `business_unit`, `tenant_setting`, `tenant_account`, `tenant_account_address`; optional mailbox connection `email.mailbox`, `email.mailbox_credential` |
 | `mtf/audit` | `audit` | `audit_log` (append-only) |
 | `mtf/rpt` | `rpt` | `report_definition` (incl. `permission_mode`), `report_column`, `report_criteria`, `report_saved_view`, `report_action`, `report_action_param` — see [REPORTING_FRAMEWORK_CONTEXT.md](REPORTING_FRAMEWORK_CONTEXT.md) |
-| `mtf/txn` | `txn` | `screen`, `screen_section`, `screen_field`, `screen_field_config`, `lookup`, `lookup_column`, `screen_permission` — generic transaction-screen metadata only (DDL: [txn_schema_v2.sql](txn_schema_v2.sql)) |
+| `mtf/txn` | `txn` | `screen`, `screen_section`, `screen_field`, `screen_field_config`, `lookup`, `lookup_column`, `screen_permission` — generic transaction-screen metadata only (DDL: [txn_schema_v2.sql](../sql/txn_schema_v2.sql)) |
 | `mtf/nav` | `nav` | `menu_module`, `screen` (SPA routes, not `txn.screen`), `menu_item` — platform menu catalog (DDL: [../sql/nav_menu_schema_v1.sql](../sql/nav_menu_schema_v1.sql); seed: [../sql/nav_menu_seed_v1.sql](../sql/nav_menu_seed_v1.sql)) |
 
 ### Out of Scope
 
-Product domains are **not** implemented here — `crm`, `email`, `scout`, `flow`, and entity CRUD (Lead, Customer, …). Those belong to product backends such as `deevoflow_backend`. Products seed `txn.screen` rows and implement entity APIs; they must not add generic metadata services here.
+Product domains are **not** implemented here: no product schemas and no entity CRUD (orders, customers, stock, …). Those belong to product packages that a host application mounts next to `mtf`. Products seed `txn.screen` rows and implement entity APIs; they must not add generic metadata services here.
 
 Products may share the same SQL Server instance but must never write to
 `auth.*`, `tenant.*`, `audit.*`, `rpt.*`, `txn.*`, or `nav.*` tables directly (only via this API, or documented seed scripts).
@@ -135,24 +139,19 @@ Full details and examples are in [CONVENTIONS.md](CONVENTIONS.md).
 | Errors | `{"code": "DOMAIN_ENTITY_REASON", "message": "..."}` |
 | Concurrency | `row_version` (ROWVERSION) on all mutable tables |
 | Config | `DEEVO_*` vars in `.env`, loaded by `mtf/shared/config.py` |
-| DB users | Runtime `deevo_app`; DDL changes in SSMS as `deevo_ddl` (never in running app) |
+| DB users | Runtime `deevo_app` (`EXECUTE` on `rpt` only, per `dev3_15`); DDL changes in SSMS as `deevo_ddl` (never in running app) |
 | Schema changes | SSMS only (no Alembic in this repo for v1) |
 | Tokens | Never stored raw — SHA-256 hashed as `BINARY(32)` |
 | Seed user | `id = 01HYSTEM00000000000000000`, `user_scope = system` |
-| Integration tests | `DEEVO_SKIP_DB_TESTS=1` or `pytest -m "not integration"` |
+| Integration tests | Skip with `DEEVO_SKIP_DB_TESTS=1` or `pytest -m "not integration"`. Live runs use `deevo_app_dev3`, with six data-changing tests excluded (`mtf-dev-and-test` skill) |
 
 ---
 
 ## Frontend Applications
 
-| App | Tech | Scope | Port |
-|-----|------|-------|------|
-| `deevo_admin` | Streamlit | `system` | 8501 |
-| `deevo_crm` | React | `tenant` | 3000 |
-| `deevo_portal` | React | `tenant_account` | 3001 |
-| `deevo_account_st` | Streamlit | `tenant_account` | 8502 |
-
-All frontends call this backend via HTTP at `http://localhost:8000` (and/or their product backend where applicable).
+One frontend per user scope: a platform admin app (`system`), a staff app (`tenant`) and a
+portal (`tenant_account`). Frontends call the host application, which serves the framework's
+routes next to its own. See [CONVENTIONS.md](CONVENTIONS.md) "Frontend Applications".
 
 ---
 
@@ -162,29 +161,28 @@ All frontends call this backend via HTTP at `http://localhost:8000` (and/or thei
 |------|---------|
 | [CONVENTIONS.md](CONVENTIONS.md) | Full coding rules — authoritative |
 | [LAYERING.md](LAYERING.md) | api, model, schema, service responsibilities |
-| [database_schema_v1.sql](database_schema_v1.sql) | Canonical MTF table DDL (auth, tenant, audit) |
+| [database_schema_v1.sql](../sql/database_schema_v1.sql) | Canonical MTF table DDL (auth, tenant, audit) |
 | [REPORTING_FRAMEWORK_CONTEXT.md](REPORTING_FRAMEWORK_CONTEXT.md) | Generic reporting framework design (`rpt`) |
-| [rpt_schema_v5.sql](rpt_schema_v5.sql) | Canonical `rpt` table DDL (V2 additions are in txn_schema_v2.sql) |
-| [txn_schema_v2.sql](txn_schema_v2.sql) | Canonical `txn` table DDL + report permission/action tables |
+| [rpt_schema_v5.sql](../sql/rpt_schema_v5.sql) | Canonical `rpt` table DDL (V2 additions are in txn_schema_v2.sql) |
+| [txn_schema_v2.sql](../sql/txn_schema_v2.sql) | Canonical `txn` table DDL + report permission/action tables |
 | [../sql/auth_rbac_schema_v3.sql](../sql/auth_rbac_schema_v3.sql) | Canonical RBAC v3 tables |
 | [../sql/rbac_fix_01_tenant_integrity.sql](../sql/rbac_fix_01_tenant_integrity.sql) | Additive tenant-integrity FKs and triggers (51000–51010) |
 | [../sql/rbac_fix_02_permission_catalog.sql](../sql/rbac_fix_02_permission_catalog.sql) | Role Admin catalog columns and unique `(user_scope, code)` |
-| [../sql/auth_rbac_seed_tenant_catalog_v1.sql](../sql/auth_rbac_seed_tenant_catalog_v1.sql) | Tenant-grantable CRM / WF / GENERAL permission catalog |
+| [../sql/auth_rbac_seed_tenant_catalog_v1.sql](../sql/auth_rbac_seed_tenant_catalog_v1.sql) | Tenant-grantable permission catalog (includes sample product codes) |
 | [../sql/nav_menu_schema_v1.sql](../sql/nav_menu_schema_v1.sql) | Canonical `nav` table DDL (`menu_module`, `menu_item`) |
-| [../sql/nav_menu_seed_v1.sql](../sql/nav_menu_seed_v1.sql) | Tenant CRM / WF / EMAIL menu rows (lookup reports by key; skip missing) |
+| [../sql/nav_menu_seed_v1.sql](../sql/nav_menu_seed_v1.sql) | Tenant menu rows (sample product menus; lookup reports by key; skip missing) |
 | [../prompts/nav/NAV_FRONTEND_PROMPT.md](../prompts/nav/NAV_FRONTEND_PROMPT.md) | React shell contract — copy into the frontend repo / Cursor chat |
-| [../prompts/auth/DEEVOFLOW_TENANT_ROLE_ADMIN.md](../prompts/auth/DEEVOFLOW_TENANT_ROLE_ADMIN.md) | DeevoFlow backend — mount tenant Role Admin, no wrappers, product tests |
-| [../prompts/auth/ROLE_ADMIN_FRONTEND_PROMPT.md](../prompts/auth/ROLE_ADMIN_FRONTEND_PROMPT.md) | React Role Admin contract — copy into `deevoflow_react` / Cursor chat |
-| [rpt_seed_sample_report.sql](rpt_seed_sample_report.sql) | Grants + five sample system reports (accounts, account summary, addresses, staff users, portal users) and their lookup procs; delete-and-reinsert, re-runnable |
+| [../prompts/auth/ROLE_ADMIN_FRONTEND_PROMPT.md](../prompts/auth/ROLE_ADMIN_FRONTEND_PROMPT.md) | React Role Admin contract — copy into the frontend repo |
+| [rpt_seed_sample_report.sql](../sql/rpt_seed_sample_report.sql) | Grants + five sample system reports (accounts, account summary, addresses, staff users, portal users) and their lookup procs; delete-and-reinsert, re-runnable |
 | [../prompts/rpt/REPORT_API_PROMPT.md](../prompts/rpt/REPORT_API_PROMPT.md) | Report API spec — rules, error codes, endpoints, build order |
 | [../prompts/rpt/REPORT_FRONTEND_PROMPT.md](../prompts/rpt/REPORT_FRONTEND_PROMPT.md) | Report frontend contract — copied into each consuming app |
 | [../prompts/rpt/REPORT_FRONTEND_REPORT_DRILLDOWN_PROMPT.md](../prompts/rpt/REPORT_FRONTEND_REPORT_DRILLDOWN_PROMPT.md) | Report → report drilldown add-on for the reports React UI |
 | [../prompts/rpt/NEW_REPORT_PROMPT.md](../prompts/rpt/NEW_REPORT_PROMPT.md) | Adding a report — procs, metadata rows per table, worked example, checks |
-| [../prompts/txn/DEEVOFLOW_LEAD_SCREEN.md](../prompts/txn/DEEVOFLOW_LEAD_SCREEN.md) | DeevoFlow product prompt — mount `mtf.txn`, seed Lead screen, lookups, envelope CRUD |
-| [../prompts/txn/DEEVOFLOW_LEAD_REPORT_ACTIONS.md](../prompts/txn/DEEVOFLOW_LEAD_REPORT_ACTIONS.md) | DeevoFlow product prompt — seed Lead list report → Lead screen actions |
 | [../prompts/txn/TRANSACTION_FRONTEND_PROMPT.md](../prompts/txn/TRANSACTION_FRONTEND_PROMPT.md) | Transaction screen React contract — copied into each consuming frontend |
+| [framework_guide.md](framework_guide.md) | How any host backend installs, mounts and uses the framework |
 | [../README.md](../README.md) | Setup, install, run commands, Cursor rules/skills |
-| [../.cursor/rules/mtf-python.mdc](../.cursor/rules/mtf-python.mdc) | Agent rule for `mtf/**/*.py` |
+| [../.cursor/rules/mtf-python.mdc](../.cursor/rules/mtf-python.mdc) | Agent rule for `mtf/**/*.py` (layering, tenant and store from the token, `Model.new` + audit rows, no DDL or grants from Python) |
 | [AI_SKILLS.md](AI_SKILLS.md) | Cursor rules/skills rationale and reference |
-| [../.cursor/skills/](../.cursor/skills/) | Task workflow skills (schema change, add endpoint, dev/test) |
+| [../.cursor/skills/](../.cursor/skills/) | Task workflow skills: `mtf-schema-change` (script, **grants for `deevo_app`**, DDL, models), `mtf-add-api-endpoint` (service, auth, tests, frontend prompt), `mtf-dev-and-test` (server, dev3 test run) |
+| [../prompts/hosts/](../prompts/hosts/) | Tasks for specific host apps (not framework contracts) |
 | [../prompts/](../prompts/) | Historical codegen prompts |

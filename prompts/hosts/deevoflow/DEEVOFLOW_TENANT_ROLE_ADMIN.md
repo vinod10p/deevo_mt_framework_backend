@@ -6,7 +6,7 @@ implement this from `deevo_mt_framework_backend`. Do not implement React here.
 The Role Admin HTTP already exists in the sibling framework (`mtf.tenant.api.tenant_rbac`).
 This product owns: **confirm the mount**, **do not wrap it**, and **prove it over `/api/v1`
 with a tenant JWT**. React is a separate prompt:
-[`ROLE_ADMIN_FRONTEND_PROMPT.md`](ROLE_ADMIN_FRONTEND_PROMPT.md) (workspace `deevoflow_react`).
+[`ROLE_ADMIN_FRONTEND_PROMPT.md`](../../auth/ROLE_ADMIN_FRONTEND_PROMPT.md) (workspace `deevoflow_react`).
 
 Portal (`tenant_account` / account-user roles) is **later**. Do not touch it.
 

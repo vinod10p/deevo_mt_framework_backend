@@ -192,7 +192,7 @@ Existing tenant user create/update/delete. Body still uses `role: "admin"|"membe
 ### Tenant assignment (call later from React; do not wrap in `app/`)
 
 Gated with JWT tenant + `require_permission("api.auth.role.update")`. React contract:
-[ROLE_ADMIN_FRONTEND_PROMPT.md](ROLE_ADMIN_FRONTEND_PROMPT.md).
+[ROLE_ADMIN_FRONTEND_PROMPT.md](../../auth/ROLE_ADMIN_FRONTEND_PROMPT.md).
 
 | Method | Path | Body |
 | --- | --- | --- |
@@ -283,7 +283,7 @@ Reports the user’s roles cannot view: omitted from `GET /api/v1/reports`; GET-
 3. **Confirm `/me`** — test that a tenant JWT gets `permissions` (list of strings) and `reports` (list of `{report_key, can_view, can_export}`). Do not change `TokenResponse`.
 4. Stop. Tenant Role Admin backend is
    [DEEVOFLOW_TENANT_ROLE_ADMIN.md](DEEVOFLOW_TENANT_ROLE_ADMIN.md). React is
-   [ROLE_ADMIN_FRONTEND_PROMPT.md](ROLE_ADMIN_FRONTEND_PROMPT.md). Portal is later.
+   [ROLE_ADMIN_FRONTEND_PROMPT.md](../../auth/ROLE_ADMIN_FRONTEND_PROMPT.md). Portal is later.
 
 ## Security checklist
 

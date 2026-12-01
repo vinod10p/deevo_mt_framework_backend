@@ -29,9 +29,9 @@ For **project identity, current build step, and scope**, see [PROJECT_CONTEXT.md
 
 ## Overview
 
-`deevo_mt_framework_backend` is a standalone, reusable FastAPI backend that provides multi-tenant infrastructure: authentication, session management, tenant isolation, role-based access control, and auditing. It is product-agnostic — no CRM or domain-specific logic lives here.
+`deevo_mt_framework_backend` is a standalone, reusable FastAPI backend that provides multi-tenant infrastructure: authentication, session management, tenant isolation, role-based access control, and auditing. It is product-agnostic — no domain logic lives here.
 
-Products (e.g. `deevo_crm_backend`) run as separate services and share the same SQL Server database, using separate SQL schemas.
+Product code lives in its own packages or services, which a host application mounts next to `mtf`. They share the same SQL Server database, each in its own SQL schema.
 
 ---
 
@@ -39,7 +39,7 @@ Products (e.g. `deevo_crm_backend`) run as separate services and share the same 
 
 - **Database:** Microsoft **SQL Server 2022 or later** (2025 Standard Edition in production)
 - **DB access (v1):** Synchronous SQLAlchemy `Session` + **pyodbc** only — no async engine in v1
-- **Logical namespaces:** Tables grouped under SQL Server schemas: `audit`, `auth`, `tenant`, `rpt`, `txn`, `nav` (framework-owned). Product schemas (`crm`, `email`, `scout`, `flow`) are owned by their respective product backends.
+- **Logical namespaces:** Tables grouped under SQL Server schemas: `audit`, `auth`, `tenant`, `rpt`, `txn`, `nav` (framework-owned). `email` holds the optional mailbox connection (`email.mailbox`, `email.mailbox_credential`). Every other schema belongs to a product, never to the framework.
 - **Python ORM:** SQLAlchemy 2.0 (`DeclarativeBase`, `Mapped`, `mapped_column`). Validation/serialisation: Pydantic v2 (`BaseModel`, `ConfigDict`).
 - **Package manager:** `uv`. Use `uv add <package>` to add dependencies.
 
@@ -138,7 +138,9 @@ deevo_mt_framework_backend/
 ├── docs/
 │   ├── CONVENTIONS.md           ← this document (source of truth)
 │   └── PROJECT_CONTEXT.md       ← project identity + current step (workflow)
-├── prompts/                     ← Cursor/AI prompts used to generate code
+├── prompts/                     ← API / frontend contracts; prompts/hosts/ = tasks for specific host apps
+├── sql/                         ← DDL, seeds and numbered dev3_NN_*.sql change scripts
+├── .cursor/                     ← Cursor rule (mtf-python.mdc) and skills (schema change, add endpoint, dev/test)
 ├── tests/
 │   ├── conftest.py
 │   ├── auth/
@@ -170,14 +172,15 @@ deevo_mt_framework_backend/
 
 ## Frontend Applications
 
-| App | Tech | User scope | Default port |
-|-----|------|-----------|-------------|
-| `deevo_admin` | Streamlit | `system` | `8501` |
-| `deevo_crm` | React | `tenant` | `3000` |
-| `deevo_portal` | React | `tenant_account` | `3001` |
-| `deevo_account_st` | Streamlit | `tenant_account` | `8502` |
+A host normally has one frontend per user scope:
 
-All frontends call `deevo_mt_framework_backend` (and/or their product backend) via HTTP.
+| Frontend | User scope | Used by |
+|-----|-----------|-------------|
+| Platform admin app | `system` | The platform owner's team |
+| Staff app | `tenant` | A tenant's own staff |
+| Portal | `tenant_account` | A tenant's customers (account portal users) |
+
+Frontends call the host application over HTTP. The host serves the framework's routes and its own.
 
 ---
 
@@ -188,22 +191,28 @@ All frontends call `deevo_mt_framework_backend` (and/or their product backend) v
 | SQL Schema | Owner | Tables |
 |-----------|-------|--------|
 | `auth` | `deevo_mt_framework_backend` | `app_user`, `session`, `tenant_user`, `tenant_account_user`, `permission`, `role`, `role_permission`, `user_role`, `role_report`, `default_role_report` (RBAC DDL: [../sql/auth_rbac_schema_v3.sql](../sql/auth_rbac_schema_v3.sql); tenant integrity: [../sql/rbac_fix_01_tenant_integrity.sql](../sql/rbac_fix_01_tenant_integrity.sql); catalog: [../sql/rbac_fix_02_permission_catalog.sql](../sql/rbac_fix_02_permission_catalog.sql)) |
-| `tenant` | `deevo_mt_framework_backend` | `tenant`, `tenant_setting`, `tenant_account`, `tenant_account_address` |
+| `tenant` | `deevo_mt_framework_backend` | `tenant`, `business_unit`, `tenant_setting`, `tenant_account`, `tenant_account_address` |
 | `audit` | `deevo_mt_framework_backend` | `audit_log` (DDL: [../sql/audit_schema_v2.sql](../sql/audit_schema_v2.sql); v1 dump still in [../sql/database_schema_v1.sql](../sql/database_schema_v1.sql)) |
-| `rpt` | `deevo_mt_framework_backend` | `report_definition`, `report_column`, `report_criteria`, `report_saved_view`, `report_action`, `report_action_param` (DDL: [rpt_schema_v5.sql](rpt_schema_v5.sql), additive V2 in [txn_schema_v2.sql](txn_schema_v2.sql)). Per-user `report_permission` was dropped by RBAC v3. |
-| `txn` | `deevo_mt_framework_backend` | `screen`, `screen_section`, `screen_field`, `screen_field_config`, `lookup`, `lookup_column`, `screen_permission` (DDL: [txn_schema_v2.sql](txn_schema_v2.sql)). Metadata only — entity CRUD stays in product backends. |
+| `rpt` | `deevo_mt_framework_backend` | `report_definition`, `report_column`, `report_criteria`, `report_saved_view`, `report_action`, `report_action_param` (DDL: [rpt_schema_v5.sql](../sql/rpt_schema_v5.sql), additive V2 in [txn_schema_v2.sql](../sql/txn_schema_v2.sql)). Per-user `report_permission` was dropped by RBAC v3. |
+| `txn` | `deevo_mt_framework_backend` | `screen`, `screen_section`, `screen_field`, `screen_field_config`, `lookup`, `lookup_column`, `screen_permission` (DDL: [txn_schema_v2.sql](../sql/txn_schema_v2.sql)). Metadata only — entity CRUD stays in product backends. |
 | `nav` | `deevo_mt_framework_backend` | `menu_module`, `screen` (SPA routes, not `txn.screen`), `menu_item` (DDL: [../sql/nav_menu_schema_v1.sql](../sql/nav_menu_schema_v1.sql); seed: [../sql/nav_menu_seed_v1.sql](../sql/nav_menu_seed_v1.sql)). Platform-owned; tenants cannot change the catalog. |
-| `crm` | `deevo_crm_backend` / `deevoflow_backend` | leads, contacts, accounts, deals, activities |
+| `email` | `deevo_mt_framework_backend` | `mailbox`, `mailbox_credential` (optional mailbox connection) |
+| *your schemas* | the product | Product tables; the framework never reads or writes them |
 
 ### Database Users
 
 | User | Purpose | Permissions |
 |------|---------|------------|
 | `deevo_ddl` | Schema migrations only | `db_owner` |
-| `deevo_app` | Application runtime | Read/write only — no DDL |
+| `deevo_app` | Application runtime | Read/write on the framework schemas, `EXECUTE` on schema `rpt`, `SELECT` / `INSERT` only on `audit.audit_log` — no DDL |
 
 - Credentials via `.env` only — never commit passwords.
 - Application always connects as `deevo_app` — never `deevo_ddl`.
+- Grants go in a numbered SQL script, never in Python. `EXECUTE` is granted per schema, never
+  database-wide: `deevo_app` gets `rpt` ([../sql/dev3_15_app_login_grants.sql](../sql/dev3_15_app_login_grants.sql));
+  a product schema grants its own procedures to its own login.
+- A new stored procedure in `rpt` needs no grant. A procedure in a new schema needs one. Run at
+  least one test as `deevo_app`, because a local `.env` on the owner login hides error 229.
 
 ---
 
@@ -364,6 +373,10 @@ Every mutable table includes:
 | `updated_by` | `VARCHAR(26) NULL → auth.app_user.id` | Who last updated the row |
 | `deleted_by` | `VARCHAR(26) NULL → auth.app_user.id` | Who soft-deleted the row |
 
+Tenant-owned framework tables also carry `tenant_id` and `business_unit_id` (composite FK to
+`tenant.business_unit`; tenant-wide rows use the tenant's root unit). dev3 rejects rows without a
+valid `business_unit_id`.
+
 `audit.audit_log` is **append-only** — no `updated_at`, no `row_version`, no soft-delete columns. Live shape: [../sql/audit_schema_v2.sql](../sql/audit_schema_v2.sql). `deevo_app` may `SELECT` and `INSERT` only (`DENY UPDATE, DELETE`).
 
 ---
@@ -371,7 +384,9 @@ Every mutable table includes:
 ## Identifiers
 
 - **Primary keys:** ULID stored as `VARCHAR(26)`.
-- **Generate in service:** `from python_ulid import ULID; id = str(ULID())`
+- **Generate in service:** `Model.new(by=actor.user_id, ...)` fills a fresh ULID `id` plus
+  `created_by` / `updated_by` (`mtf/shared/model_columns.py`). For a bare id use
+  `mtf.shared.security.generate_id()`.
 - **Rationale:** Lexicographically sortable by creation time, URL-safe, non-sequential.
 
 ---
@@ -468,12 +483,12 @@ Every `auth.app_user` has a `user_scope` that determines which application they 
 
 | `user_scope` | Application | Created by |
 |-------------|------------|-----------|
-| `system` | `deevo_admin` (Streamlit, port 8501) | Seed script only |
-| `tenant` | `deevo_crm` (React, port 3000) | Tenant owner/admin |
-| `tenant_account` | `deevo_portal` (React, port 3001) | Tenant staff or account admin |
+| `system` | Platform admin app | Seed script only |
+| `tenant` | Staff app | Tenant owner/admin |
+| `tenant_account` | Portal | Tenant staff or account admin |
 
 - Services must validate `user_scope` matches the expected scope for the endpoint.
-- `get_current_user` (in `mtf/shared/deps.py`) decodes the token and returns `TokenContext` including `user_scope`.
+- `get_current_user` (in `mtf/shared/deps.py`) decodes the token and returns `CurrentUser` (user, scope, tenant, account and the session's `business_unit_id`, read from the session row).
 - Services must **never** trust `tenant_id` from the request body — always use value from the authenticated token context.
 
 ### RBAC (v3)
@@ -487,7 +502,7 @@ JWT scope (`require_scope`) still gates which application the caller is in. Fine
 Rules while this is rolling out:
 
 - Permission codes are **not** stored in the JWT. `PermissionResolver` loads them per request and memoizes on that request only (`request.state` + instance cache).
-- Gate catalog codes with `Depends(require_permission("screen.lead.view"))`. Missing grant → `403 AUTH_FORBIDDEN`. JWT scope is still a separate `require_scope` check.
+- Gate catalog codes with `Depends(require_permission("screen.customer.view"))`. Missing grant → `403 AUTH_FORBIDDEN`. JWT scope is still a separate `require_scope` check.
 - Seed: [../sql/auth_rbac_seed_v3.sql](../sql/auth_rbac_seed_v3.sql). Role-admin permission is `api.auth.role.update` (tenant) / `api.system.role.update` (system).
 - Backfill existing tenants: [../sql/auth_rbac_backfill_v3.sql](../sql/auth_rbac_backfill_v3.sql) (also the later “apply defaults to all tenants” script).
 - `tenant_user.role` / `tenant_account_user.role` remains master until RBAC owns the gates; every write dual-updates `user_role` (`mtf/auth/services/membership_rbac.py`).
@@ -507,9 +522,9 @@ Rules while this is rolling out:
 
 | `user_type` | Who | Logs into |
 |------------|-----|----------|
-| `system` | Platform owner (Deevo team) | `deevo_admin` |
-| `tenant` | Tenant's internal staff | `deevo_crm` |
-| `tenant_account` | Tenant's account portal user | `deevo_portal` / `deevo_account_st` |
+| `system` | Platform owner's team | Platform admin app |
+| `tenant` | Tenant's internal staff | Staff app |
+| `tenant_account` | Tenant's account portal user | Portal |
 
 `user_type` and `user_scope` always carry the same value for a given user. Both fields exist for clarity at the boundary — `user_scope` is about application access, `user_type` is about audit identity.
 
@@ -520,15 +535,19 @@ Rules while this is rolling out:
 All dependencies declared in `mtf/shared/deps.py`:
 
 ```python
-# Inject authenticated user identity
-current_user: TokenContext = Depends(get_current_user)
+# Inject authenticated user identity (pass it to services as `actor`)
+current_user: CurrentUser = Depends(get_current_user)
 
 # Enforce scope
-_: TokenContext = Depends(require_scope("system"))
-_: TokenContext = Depends(require_scope("tenant", "system"))
+_: CurrentUser = Depends(require_scope("system"))
+_: CurrentUser = Depends(require_any_scope("tenant", "system"))
+
+# Tenant and store of the session — from the token, never the request body
+tenant_id: str = Depends(get_tenant_id)
+business_unit_id: str = Depends(get_business_unit_id)
 
 # Enforce a catalog permission (request-scoped resolver)
-_: CurrentUser = Depends(require_permission("screen.lead.view"))
+_: CurrentUser = Depends(require_permission("screen.customer.view"))
 
 # Pagination
 pagination: PaginationParams = Depends(get_pagination)
@@ -608,7 +627,7 @@ All JSON request and response fields use `snake_case`. No `camelCase` aliases.
 
 ## Audit Logging
 
-Canonical DDL: [../sql/audit_schema_v2.sql](../sql/audit_schema_v2.sql) (already applied on `deevo_app_dev2`). One row per event in `audit.audit_log`. No HTTP method, path, or body columns — `request_id` correlates several writes from the same call.
+Canonical DDL: [../sql/audit_schema_v2.sql](../sql/audit_schema_v2.sql) (applied on `deevo_app_dev3`). One row per event in `audit.audit_log`. No HTTP method, path, or body columns — `request_id` correlates several writes from the same call.
 
 Every service method that performs `INSERT`, `UPDATE`, or soft-`DELETE` on any resource must write an entry in the **same transaction** as the mutation. Auth events (`login`, `login_failed`, `logout`) must also be logged. `access_denied` / `export` / `import` when those events occur.
 
@@ -682,7 +701,7 @@ DEEVO_ALLOWED_ORIGINS=["http://localhost:3000","http://localhost:3001","http://l
 
 ## Database Connectivity
 
-- Application connects as `deevo_app` — read/write only, no DDL.
+- Application connects as `deevo_app` — rights listed under [Database Users](#database-users); no DDL.
 - Migrations run as `deevo_ddl` — separate credentials, never used by the running app.
 - All credentials via `.env` only — never committed.
 - Config surface: `DEEVO_*` env vars via `mtf/shared/config.py` (loaded via `pydantic-settings`).
@@ -690,19 +709,28 @@ DEEVO_ALLOWED_ORIGINS=["http://localhost:3000","http://localhost:3001","http://l
 ### Session lifecycle
 
 - `get_db` in `mtf/shared/deps.py` yields a **request-scoped** `Session`.
-- **One transaction per request:** commit on success, rollback on unhandled exception, always close the session.
-- **Services do not commit** — the dependency (or a thin unit-of-work wrapper) owns `commit()` / `rollback()`.
+- **One transaction per mutation:** `get_db` rolls back on an unhandled exception and always closes
+  the session; it does **not** commit.
+- **The mutation service commits**, once, after the row and its audit row are added — usually with
+  `commit_or_conflict(db, code_prefix=…, message=…)` (`mtf/auth/services/rbac_catalog.py`), which
+  turns a unique-key violation into a `409`.
 - Services may call `db.flush()` when generated IDs are needed before commit.
-- Audit log writes for a mutation belong in the **same transaction** as the mutation.
+- Audit log writes for a mutation belong in the **same transaction** as the mutation
+  (`audit_insert` / `audit_update` before the commit).
 
 ### Schema changes (SSMS — v1)
 
-For **`deevo_mt_framework_backend`**, table DDL is **owned and applied in SQL Server Management Studio**, not via Alembic in this repo.
+For **`deevo_mt_framework_backend`**, table DDL is **owned and applied in SQL Server Management Studio**, not via Alembic in this repo. The reference database is **`deevo_app_dev3`**. Step-by-step workflow: the `mtf-schema-change` skill.
 
 - Create/alter tables in schemas `auth`, `tenant`, `audit`, `rpt`, `txn`, `nav` using **`deevo_ddl`** (or equivalent DDL login). Canonical DDL: [../sql/database_schema_v1.sql](../sql/database_schema_v1.sql) for `auth`/`tenant`, [../sql/audit_schema_v2.sql](../sql/audit_schema_v2.sql) for `audit.audit_log`, [../sql/rpt_schema_v5.sql](../sql/rpt_schema_v5.sql) for `rpt`, [../sql/txn_schema_v2.sql](../sql/txn_schema_v2.sql) for `txn` (and V2 report permission/action tables), [../sql/nav_menu_schema_v1.sql](../sql/nav_menu_schema_v1.sql) for `nav`, [../sql/auth_rbac_schema_v3.sql](../sql/auth_rbac_schema_v3.sql) plus [../sql/rbac_fix_01_tenant_integrity.sql](../sql/rbac_fix_01_tenant_integrity.sql) and [../sql/rbac_fix_02_permission_catalog.sql](../sql/rbac_fix_02_permission_catalog.sql) for RBAC.
 - SQLAlchemy models in `mtf/**/models` must match the live database — update models when SSMS schema changes.
-- Keep a change script in source control (e.g. `docs/sql/` or your team’s script folder) if you want history; the app does not run DDL.
-- Product schemas (`crm`, etc.) are managed by their own backends.
+- Every change is a numbered, rerunnable script in `sql/` (`sql/dev3_NN_<what>.sql`), listed in
+  `sql/business_unit_database_design.md` (Step 4b). The app and Python code never run DDL or grants.
+- **Grants are part of the change.** Decide what `deevo_app` needs (see [Database Users](#database-users)),
+  put the grant in the script, and check it as that login
+  (`EXECUTE AS USER = 'deevo_app'; SELECT HAS_PERMS_BY_NAME(...); REVERT;`). Local `.env` on the
+  owner login hides a missing grant (error 229). Security changes need sign-off before they run.
+- Product schemas are managed by the products that own them.
 
 Alembic remains in `pyproject.toml` for optional future use; it is **not** the v1 workflow for MTF.
 
@@ -745,6 +773,16 @@ tests/
 - **Skip integration tests:** `DEEVO_SKIP_DB_TESTS=1` or `pytest -m "not integration"`.
 - **API tests:** `httpx.AsyncClient` / `TestClient`.
 - **Unit tests:** Test service functions directly with an explicit `Session` or stubs.
+- **Live database:** `deevo_app_dev3`. Full runs leave out the six tests that re-apply old dev2
+  scripts; the command is in the `mtf-dev-and-test` skill.
+- **Logins in tests:** staff log in through the real route with `tests/staff_login.py` (sends
+  `business_unit_code`, default `MAIN`); never build tokens by hand. System-user tests override
+  `get_current_user`.
+- **Clean-up:** soft-delete test tenants in the database with `tests/cleanup.soft_delete_tenants`.
+- **Impersonating `deevo_app`:** after `EXECUTE AS USER`, run `REVERT` and then discard the
+  connection — a rollback does not undo `EXECUTE AS`.
+- **Prompt contracts:** a prompt in `prompts/` that a frontend follows has a contract test; update
+  both together.
 
 ---
 
@@ -794,4 +832,4 @@ DEEVO_SKIP_DB_TESTS=0
 
 ---
 
-*Last updated: May 2026 — v1.1 for deevo_mt_framework_backend. Supersedes the conventions doc previously used in deevo_crm_backend.*
+*Last updated: May 2026 — v1.1 for deevo_mt_framework_backend.*

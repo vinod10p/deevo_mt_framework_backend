@@ -130,7 +130,7 @@ All JSON is `snake_case`. List endpoints return bare arrays, no wrapper objects.
 
 ## 4. Endpoint reference
 
-Examples use the sample reports seeded by `docs/rpt_seed_sample_report.sql` (§13). Row values are
+Examples use the sample reports seeded by `sql/rpt_seed_sample_report.sql` (§13). Row values are
 illustrative.
 
 ### 4.1 `GET {API_BASE}/reports` — catalog
@@ -721,7 +721,7 @@ for run, lookups or saved views; server-side paging of rows; `skip`/`limit` on t
 
 ## 12. Mock fixtures and tests
 
-Base mock fixtures (MSW or equivalent) on the sample reports in `docs/rpt_seed_sample_report.sql`
+Base mock fixtures (MSW or equivalent) on the sample reports in `sql/rpt_seed_sample_report.sql`
 so mocked and live behaviour match — fetch their metadata once from a running backend and paste it.
 Add one mock-only report with a **required** criterion and a **large lookup** (500 generated items,
 honouring `has_more`, `q` and `values`) to exercise server search.
@@ -756,7 +756,7 @@ Tests:
 
 ## 13. Manual checklist (live)
 
-Prerequisites: backend running with `docs/rpt_schema_v5.sql` and `docs/rpt_seed_sample_report.sql`
+Prerequisites: backend running with `sql/rpt_schema_v5.sql` and `sql/rpt_seed_sample_report.sql`
 applied. Log in as a tenant **owner/admin**, separately as a tenant **member**, and as a **portal
 user**. The five sample reports are system reports over framework tables, so they exist in every
 app: `tenant_account_list`, `tenant_account_summary`, `tenant_account_address_list`,

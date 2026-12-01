@@ -18,8 +18,10 @@ Before changing code under `mtf/`, read:
 - IDs: ULID `VARCHAR(26)` generated in services, not in API layer
 - Soft delete: filter `is_deleted = False` on list/get; use `deleted_by` on delete
 - Errors: `mtf.shared.exceptions` helpers → `{"code": "DOMAIN_ENTITY_REASON", "message": "..."}`
-- SQL schemas in this repo: `auth`, `tenant`, `audit`, `rpt`, `txn`, `nav` — no `crm`, `email`, etc. `txn` is screen metadata only, not entity CRUD.
-- DB: sync SQLAlchemy + pyodbc; models match live SSMS DDL (no Alembic in v1)
+- SQL schemas in this repo: `auth`, `tenant`, `audit`, `rpt`, `txn`, `nav`, plus `email` for the optional mailbox connection — no product schemas or product logic. `txn` is screen metadata only, not entity CRUD.
+- DB: sync SQLAlchemy + pyodbc; models match the live `deevo_app_dev3` DDL (no Alembic in v1). Never run DDL or grants from Python
+- Tenant and store come from the token (`get_tenant_id`, `get_business_unit_id`), never the request body; framework rows need a valid `business_unit_id`
+- New rows via `Model.new(by=…)`; inserts and updates write an audit row (`audit_insert` / `audit_update`)
 - Login table: `auth.app_user` — not `auth.user`
 
 ## Layout

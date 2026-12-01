@@ -8,9 +8,9 @@ app from starting if they are unsafe).
 
 | Reader | Read |
 |---|---|
-| Deploying MTF or `deevo_api` | §1 Production checklist |
-| Working on **`deevo_api`** or a new package (`deevo_integration`, `deevo_crm`, `deevo_workflow`, …) | §1, then **§2 Changes needed in deevo_api and the new packages** |
-| Working on **deevoflow_react** | [frontend_security.md](frontend_security.md) |
+| Deploying a host application built on MTF | §1 Production checklist |
+| Working on a **host application** or a product package mounted into it | §1, then **§2 What a host application must do** |
+| Working on a **frontend** | [frontend_security.md](frontend_security.md) |
 | Reviewing this branch | §3 – §5 |
 
 ---
@@ -33,6 +33,7 @@ The app **refuses to start** when `DEEVO_ENVIRONMENT=production` and any of the 
 | 9 | `DEEVO_TRUSTED_PROXIES` | **Set if behind a proxy / load balancer** (JSON list of proxy IPs/CIDRs). Leave `[]` if uvicorn is exposed directly | Otherwise every user appears to share the proxy's IP, and login throttling would block everyone together | #8 |
 | 10 | `DEEVO_CORS_ALLOW_CREDENTIALS` | Optional. Default `true`. **Keep `true` if any frontend uses `/auth/browser/*`** (refresh token in an `HttpOnly` cookie); `false` only if every frontend uses Bearer tokens alone | `/auth/browser/login`, `/refresh` and `/logout` set and read a cookie, which needs credentialed CORS | #10 |
 | 11 | `DEEVO_LOGIN_*` limits | Optional. Defaults below | Tune login throttling | #8 |
+| 12 | `DEEVO_MSSQL_USER` | **Required, not checked at startup.** The restricted login (`deevo_app`), never the owner. It needs table rights on the framework schemas and `EXECUTE` on schema `rpt` only (`sql/dev3_15_app_login_grants.sql`); product schemas grant EXECUTE on their own procedures. The audit log stays append-only for it | The owner can change audit rows and any schema. Without `rpt` EXECUTE every report fails with error 229, which stays hidden when developing as the owner | dev3_15 |
 
 Generate a JWT secret:
 
@@ -55,59 +56,52 @@ attacker gets up to N× these numbers; counters reset on restart):
 
 All of these are documented in `.env.example`.
 
-## 2. Changes needed in deevo_api and the new packages
+## 2. What a host application must do
 
-`mtf` is consumed by **`deevo_api`** (the single deployable app, see
-[architecture.md](architecture.md)) and the packages it mounts (`deevo_integration`,
-`deevo_crm`, `deevo_workflow`, …). `deevo_api` installs `mtf`, mounts its routers under
-`/api/v1` (`auth`, `tenant`, `reports`, txn screens, `audit`) and builds its **own** FastAPI app
-in its own `main.py`. That decides what it gets for free and what it must do itself.
+A host application installs `mtf`, mounts its routers under its API prefix (`auth`, `tenant`,
+`reports`, `screens`, `nav`, `audit`) and builds its **own** FastAPI app in its own `main.py`,
+next to any product packages it mounts. That decides what it gets for free and what it must do
+itself. The mounting itself is in [framework_guide.md](framework_guide.md) §4.
 
-> **Old backend (`deevoflow_backend`).** It stays frozen until the cutover
-> ([architecture.md](architecture.md) §12). If it keeps running on the *old* `mtf`, it does
-> **not** get these fixes — notably #1, the unauthenticated mailbox `/authorize`. Keep that
-> window short. If the cutover slips beyond a few days, upgrade its `mtf` and apply B1–B10
-> there too (the same tasks, with `deevoflow_backend` in place of `deevo_api`).
-
-### 2.1 Applies automatically (restart `deevo_api` after updating MTF)
+### 2.1 Applies automatically (restart the host after updating MTF)
 
 Everything that lives in MTF services and dependencies:
 
-| Fix | What users of `deevo_api` will notice |
+| Fix | What the host's users will notice |
 |---|---|
-| #1 Mailbox OAuth | `/api/v1/tenant/{tenant_id}/mailboxes/{mailbox_id}/authorize` needs a **system** Bearer token and returns JSON `{"authorization_url": ...}` instead of redirecting |
+| #1 Mailbox OAuth | `{API}/tenant/{tenant_id}/mailboxes/{mailbox_id}/authorize` needs a **system** Bearer token and returns JSON `{"authorization_url": ...}` instead of redirecting |
 | #2 Mailbox errors / redirect | Generic error messages; redirect after consent comes from `DEEVO_MAILBOX_OAUTH_SUCCESS_URL` |
-| #3 Audit readers | `/api/v1/audit/logs` → **403** for tenant members and non-admin portal users |
+| #3 Audit readers | `{API}/audit/logs` → **403** for tenant members and non-admin portal users |
 | #4 Session revocation | Logout, refresh, deactivation and membership removal end access immediately (**401**); removed staff and users of a suspended tenant can no longer refresh |
 | #6 Token types | Access tokens without `typ="access"` / `sid` get **401**; refresh accepts only refresh tokens |
-| #7, #9, #10 startup checks | Run inside `deevo_api` too, because it loads MTF `Settings` (MTF's DB engine is created from it). **`deevo_api` will refuse to start in production** until §1 is satisfied |
-| #8 Login throttling | `/api/v1/auth/login` can return **429 `AUTH_RATE_LIMITED`** with `Retry-After` |
+| #7, #9, #10 startup checks | Run inside the host too, because it loads MTF `Settings` (MTF's DB engine is created from it). **The host refuses to start in production** until §1 is satisfied |
+| #8 Login throttling | `{API}/auth/login` can return **429 `AUTH_RATE_LIMITED`** with `Retry-After` |
 
 ### 2.2 Must do
 
-**Where:** `deevo_api` = the composition app; **packages** = `deevo_integration`, `deevo_crm`,
-`deevo_workflow` and later modules.
+**Where:** *host* = the application that mounts MTF; *packages* = product packages mounted
+into it.
 
 | # | Where | Task | Why | Done when |
 |---|---|---|---|---|
-| B1 | `deevo_api` | **Pin the new MTF** and re-sync (`uv lock` / `uv sync`) | MTF now depends on **PyJWT** (not `python-jose`), FastAPI ≥ 0.165 / Starlette ≥ 1.3.1, python-multipart ≥ 0.0.31, `httpx` (runtime) | App starts; `pip-audit` clean |
-| B2 | packages, `deevo_api` | Never import **`jose`**; use PyJWT (`import jwt`; `jwt.ExpiredSignatureError`, `jwt.InvalidTokenError`; unverified claims: `jwt.decode(t, options={"verify_signature": False})`). Do not add `python-jose` as a dependency (unmaintained, unfixed `ecdsa` advisory) | `python-jose` is no longer installed through MTF | `grep -rn "jose" --include=*.py` finds nothing |
-| B3 | packages, `deevo_api` | Version ranges must allow FastAPI ≥ 0.165 / Starlette ≥ 1.3.1 | Older pins would block the security upgrade | Resolver succeeds |
-| B4 | `deevo_api` | **Use the hardened CORS setup in `main.py`** (snippet below) | Without `expose_headers=["Retry-After"]` the React app cannot read the login 429 wait time | Preflight from the React origin OK; `Access-Control-Expose-Headers: Retry-After` present |
-| B5 | `deevo_api`, and any package whose tests log in | Add the **throttle-reset fixture** to `tests/conftest.py` (snippet below) | The login throttle is per process and every TestClient request comes from `testclient`; deliberate failed logins in one test will 429 later ones (including system login) | Integration suite has no unexpected 429s |
-| B6 | packages, `deevo_api` | Never **create access tokens** directly (`create_access_token(...)` without `session_id=`, or hand-built JWTs) — always issue tokens through MTF login/refresh | Such tokens have no `sid` and are rejected with 401 | grep (below) finds no such calls |
-| B7 | packages, `deevo_api` | Every protected route depends on MTF's **`get_current_user`** (or `require_*` helpers built on it) — no own copy, no direct **`decode_token`** | Otherwise those routes skip session revocation, membership checks and token-type checks (#4, #6) | All protected routes depend on `mtf.shared.deps.get_current_user` |
-| B8 | packages, `deevo_api` | Tests expect tenant **members** to get 403 on audit logs, and 401 when reusing an access token after refresh/logout | Behaviour change from #3, #4 | Tests green |
-| B9 | `deevo_integration` (or wherever mailbox setup lives), admin app | Follow the new **mailbox OAuth** contract (fetch `authorization_url` with a system token, then open it); register the right `DEEVO_MICROSOFT_REDIRECT_URI` for the `deevo_api` URL in Entra ID | #1 | Mailbox authorization works end to end |
-| B10 | `deevo_api` on Azure | Set the production values from §1 in the app settings (it reads the same `DEEVO_*` variables) | Startup checks | `deevo_api` starts with `DEEVO_ENVIRONMENT=production` |
+| H1 | host | **Pin the new MTF** and re-sync (`uv lock` / `uv sync`) | MTF now depends on **PyJWT** (not `python-jose`), FastAPI ≥ 0.165 / Starlette ≥ 1.3.1, python-multipart ≥ 0.0.31, `httpx` (runtime) | App starts; `pip-audit` clean |
+| H2 | packages, host | Never import **`jose`**; use PyJWT (`import jwt`; `jwt.ExpiredSignatureError`, `jwt.InvalidTokenError`; unverified claims: `jwt.decode(t, options={"verify_signature": False})`). Do not add `python-jose` as a dependency (unmaintained, unfixed `ecdsa` advisory) | `python-jose` is no longer installed through MTF | `grep -rn "jose" --include=*.py` finds nothing |
+| H3 | packages, host | Version ranges must allow FastAPI ≥ 0.165 / Starlette ≥ 1.3.1 | Older pins would block the security upgrade | Resolver succeeds |
+| H4 | host | **Use the hardened CORS setup in `main.py`** (snippet below) | Without `expose_headers=["Retry-After"]` a browser frontend cannot read the login 429 wait time | Preflight from the frontend origin OK; `Access-Control-Expose-Headers: Retry-After` present |
+| H5 | host, and any package whose tests log in | Add the **throttle-reset fixture** to `tests/conftest.py` (snippet below) | The login throttle is per process and every TestClient request comes from `testclient`; deliberate failed logins in one test will 429 later ones (including system login) | Integration suite has no unexpected 429s |
+| H6 | packages, host | Never **create access tokens** directly (`create_access_token(...)` without `session_id=`, or hand-built JWTs) — always issue tokens through MTF login/refresh | Such tokens have no `sid` and are rejected with 401 | grep (below) finds no such calls |
+| H7 | packages, host | Every protected route depends on MTF's **`get_current_user`** (or `require_*` helpers built on it) — no own copy, no direct **`decode_token`** | Otherwise those routes skip session revocation, membership checks and token-type checks (#4, #6) | All protected routes depend on `mtf.shared.deps.get_current_user` |
+| H8 | packages, host | Tests expect tenant **members** to get 403 on audit logs, and 401 when reusing an access token after refresh/logout | Behaviour change from #3, #4 | Tests green |
+| H9 | host, admin app | Follow the new **mailbox OAuth** contract (fetch `authorization_url` with a system token, then open it); register the right `DEEVO_MICROSOFT_REDIRECT_URI` for the host's URL in Entra ID | #1 | Mailbox authorization works end to end |
+| H10 | host deployment | Set the production values from §1 in the app settings (it reads the same `DEEVO_*` variables) | Startup checks | The host starts with `DEEVO_ENVIRONMENT=production` |
 
-Find B2, B6, B7, B8 quickly (run from each repo):
+Find H2, H6, H7, H8 quickly (run from each repo):
 
 ```bash
 grep -rnE "from jose|import jose|create_access_token|decode_token|def get_current_user|CORSMiddleware|audit/logs" --include=*.py . | grep -v "/.venv/"
 ```
 
-**B4 — CORS in `deevo_api` `main.py`** (exact `https://` origins in production, never `*`):
+**H4 — CORS in the host's `main.py`** (exact `https://` origins in production, never `*`):
 
 ```python
 from mtf.shared.config import get_settings
@@ -124,7 +118,7 @@ app.add_middleware(
 )
 ```
 
-**B5 — `tests/conftest.py`:**
+**H5 — `tests/conftest.py`:**
 
 ```python
 @pytest.fixture(autouse=True)
@@ -137,7 +131,7 @@ def reset_login_throttle() -> None:
     login_throttle.clear()
 ```
 
-**Smoke test after the changes** (`deevo_api` on port 8010):
+**Smoke test after the changes** (host on port 8010, API prefix `/api/v1`):
 
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8010/api/v1/auth/me
@@ -145,14 +139,13 @@ curl -s -i -X OPTIONS http://localhost:8010/api/v1/auth/login -H "Origin: http:/
 ```
 
 The first should print `401`. The second should show `access-control-allow-origin` for the
-React origin (if it is in `DEEVO_ALLOWED_ORIGINS`) and `access-control-expose-headers: Retry-After`
+frontend origin (if it is in `DEEVO_ALLOWED_ORIGINS`) and `access-control-expose-headers: Retry-After`
 on actual responses.
 
 ### 2.3 Frontend
 
-The React tasks (handling the new 401/403/429 responses, plus the frontend's own security
-findings) are in **[frontend_security.md](frontend_security.md)**. Do §2.2 first: the frontend
-can only read `Retry-After` once B4 is deployed.
+The frontend rules (handling the new 401/403/429 responses, plus general frontend hardening) are in **[frontend_security.md](frontend_security.md)**. Do §2.2 first: the frontend
+can only read `Retry-After` once H4 is deployed.
 
 ---
 
@@ -212,11 +205,10 @@ can only read `Retry-After` once B4 is deployed.
 | **Encrypt mailbox OAuth tokens at rest** (`email.mailbox_credential.access_token` / `refresh_token`, `Mail.ReadWrite` scope) | Deferred on purpose: another service reads these columns directly from the database, and would break until it can decrypt them | Agree an envelope format (e.g. Fernet/AES-GCM with a key from Key Vault, `enc:v1:` prefix, key rotation) with the reading service, then encrypt on write and re-encrypt legacy rows on next refresh |
 | **Shared mailboxes cannot be authorized** | Since #1 the callback requires the consenting account to open the mailbox's inbox. The app only requests `Mail.ReadWrite`, not `Mail.ReadWrite.Shared` | If shared mailboxes are needed, add the `.Shared` scope (and admin consent in Entra ID) |
 | **Admin UI uses the new `/authorize` contract** | Lives in another repository | Fetch `authorization_url` with the system token, then open it |
-| **`deevo_api` and package follow-ups** | Live in other repositories | §2.2 tasks B1–B10; also for `deevoflow_backend` if the cutover slips |
-| **deevoflow_react follow-ups** | Lives in another repository | [frontend_security.md](frontend_security.md) |
+| **Host application follow-ups** | Live in each host's repository | §2.2 tasks H1–H10 |
+| **Frontend follow-ups** | Live in each frontend's repository | [frontend_security.md](frontend_security.md) |
 | **Login throttle is per process** | In-memory by agreement | If you run several workers/instances, move counters to a shared store (DB table or Redis) |
-| **Test database is out of date** | 23 live tests fail without any of these changes: 15 because the seed is missing permissions such as `screen.lead.view`, 8 schema/trigger checks that pass when run alone but fail in the long full run | Re-seed / migrate the test DB so the integration suite is green and real regressions are visible |
-| **Local `.env`** | `DEEVO_JWT_SECRET_KEY` is a placeholder value; DB uses Driver 17 + trust-all certificate | Fine for local development (warnings only); make sure no deployed environment copies it |
+| **Local `.env`** | `DEEVO_JWT_SECRET_KEY` is a placeholder value; DB uses Driver 17 + trust-all certificate and connects as the owner login `deevo`, not `deevo_app` (checklist #12) | Fine for local development (warnings only); make sure no deployed environment copies it |
 | Pre-existing lint (`ruff`) findings | Not part of this work (e.g. late import in `main.py`) | Clean up separately |
 
 ---
