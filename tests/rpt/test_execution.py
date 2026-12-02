@@ -275,22 +275,33 @@ def test_execute_proc_default_timeout_from_settings(monkeypatch: pytest.MonkeyPa
 # --- open_report_connection --------------------------------------------------------
 
 
+CONTEXT_KEYS = ("tenant_id", "user_id", "business_unit_id")
+
+
 def test_open_report_connection_sets_and_clears_context() -> None:
     conn = FakeConnection()
     engine = FakeEngine(conn)
-    with open_report_connection("T1", "U1", engine=engine) as yielded:  # type: ignore[arg-type]
+    with open_report_connection(
+        "T1", "U1", business_unit_id="B1", engine=engine  # type: ignore[arg-type]
+    ) as yielded:
         assert yielded is conn
         set_sql, set_params, _ = conn.executed[0]
-        assert "@key = N'tenant_id', @value = ?" in set_sql
-        assert "@key = N'user_id', @value = ?" in set_sql
+        for key in CONTEXT_KEYS:
+            assert f"@key = N'{key}', @value = ?" in set_sql
         assert "read_only" not in set_sql
-        assert set_params == ("T1", "U1")
+        assert set_params == ("T1", "U1", "B1")
     clear_sql, clear_params, _ = conn.executed[-1]
-    assert "@key = N'tenant_id', @value = NULL" in clear_sql
-    assert "@key = N'user_id', @value = NULL" in clear_sql
+    for key in CONTEXT_KEYS:
+        assert f"@key = N'{key}', @value = NULL" in clear_sql
     assert clear_params == ()
     assert engine.pooled.closed is True
     assert engine.pooled.invalidated is False
+
+
+def test_open_report_connection_without_store_sets_null() -> None:
+    conn = FakeConnection()
+    with open_report_connection("T1", "U1", engine=FakeEngine(conn)):  # type: ignore[arg-type]
+        assert conn.executed[0][1] == ("T1", "U1", None)
 
 
 def test_open_report_connection_clears_context_when_body_raises() -> None:

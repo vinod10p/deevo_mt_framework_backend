@@ -31,7 +31,9 @@ def get_report_user(user: CurrentUser = Depends(require_report_user)) -> Current
 def get_report_connection(
     user: CurrentUser = Depends(require_report_user),
 ) -> Generator[Any, None, None]:
-    """Raw pyodbc connection with ``SESSION_CONTEXT`` set from the JWT, for proc execution."""
+    """Raw pyodbc connection with ``SESSION_CONTEXT`` set from the session, for proc execution."""
     tenant_id = get_report_tenant_id(user)
-    with open_report_connection(tenant_id, user.user_id) as conn:
+    with open_report_connection(
+        tenant_id, user.user_id, business_unit_id=user.business_unit_id
+    ) as conn:
         yield conn

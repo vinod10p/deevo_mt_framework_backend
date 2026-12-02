@@ -239,32 +239,33 @@ Map it to the same `404` / `422` the route uses for a missing reference, not `50
 
 ---
 
-## 6. Reports and lookup procedures (`rpt.usp_crm_*`)
+## 6. Reports and lookup procedures (`rpt.usp_crm_*`) — done in the framework
 
-These stored procedures read `crm.*` and are run by `mtf`'s report engine:
+The CRM report and lookup procedures are **already store-aware** (Nov 30, 2026, branch
+`migration/crm` of `deevo_mt_framework_backend`):
 
-`usp_crm_account_list`, `usp_crm_contact_list`, `usp_crm_deal_pipeline`,
-`usp_crm_lead_analysis`, `usp_crm_lead_list`, `usp_crm_lead_summary`, `usp_crm_note_list`,
-`usp_crm_opportunity_list`, `usp_crm_task_list`, `usp_lookup_crm_account`,
-`usp_lookup_crm_account_group`, `usp_lookup_crm_industry`, `usp_lookup_crm_lead_source`,
-`usp_lookup_crm_opportunity_group`.
+- `mtf`'s report connection puts the session's `business_unit_id` into `SESSION_CONTEXT`
+  (`mtf/rpt/execution/connection.py`).
+- `sql/dev3_18_crm_report_store_scope.sql` changes the 12 procedures that read `crm.*`
+  (`usp_crm_account_list`, `_contact_list`, `_lead_list`, `_lead_summary`, `_note_list`,
+  `_opportunity_list`, `_task_list`, `usp_lookup_crm_account`, `_account_group`, `_industry`,
+  `_lead_source`, `_opportunity_group`). They follow the same rules as §4.1: own store, or every
+  store at the root; lookups own store + root, store row wins. Without a valid store they throw
+  (`REPORT_EXECUTION_FAILED`), never return all stores. `usp_crm_deal_pipeline` and
+  `usp_crm_lead_analysis` return fixed sample rows and are unchanged.
+- Two helpers you may reuse in any new CRM procedure: `rpt.ufn_session_unit()` (tenant, unit,
+  root, `all_stores`) and `rpt.ufn_crm_lookup(@Category)` (lookup values visible in the session).
 
-Today they filter on `CAST(SESSION_CONTEXT(N'tenant_id') AS varchar(26))` only, so on dev3
-**every store sees every store's CRM rows in reports**.
+What is left for `deevo_crm`:
 
-**Dependency (not ready yet):** `mtf`'s report connection sets only `tenant_id` and `user_id`
-in `SESSION_CONTEXT`. Adding `business_unit_id` there is a `deevo_mt_framework_backend` task.
-Until it lands:
-
-1. Find out whether `deevo_crm` holds the source of these procedures (search for
-   `usp_crm_` and `usp_lookup_crm_`). Report where they live.
-2. If they are in `deevo_crm`, prepare the change but **don't deploy it**: read
-   `SESSION_CONTEXT(N'business_unit_id')`, and filter owned tables with
-   `business_unit_id = @BusinessUnitId` unless that unit is the tenant's root (then all stores),
-   and lookups with `business_unit_id IN (@BusinessUnitId, @RootId)`. Root check:
-   `EXISTS (SELECT 1 FROM tenant.business_unit WHERE id = @BusinessUnitId AND tenant_id = @TenantId AND bu_type = 'root')`.
-   If `SESSION_CONTEXT(N'business_unit_id')` is `NULL`, return **no rows** (never all stores).
-3. Add a `store` column (`business_unit_code` / name) to the list procedures' output, as in §4.4.
+1. Search `deevo_crm` for copies of these procedures (`usp_crm_`, `usp_lookup_crm_`). If it
+   keeps its own copy, replace it with the framework version or delete it, so a redeploy does not
+   undo the store filter. Report what you found.
+2. If `deevo_crm` calls `mtf.rpt.execution.open_report_connection` itself, pass
+   `business_unit_id=current_user.business_unit_id`.
+3. Not done yet: a **Store column** in the CRM list reports. The report engine checks every
+   procedure's output against `rpt.report_column`, so it needs new column rows as well as the
+   procedure change. Don't add it from here; list it as an open item.
 
 ---
 
@@ -315,9 +316,9 @@ down for the user, in the report:
 
 1. The list from §0: models, services, routes that touch `crm.*`.
 2. What changed per model / service / route, and the shared helper(s) added.
-3. Anything `mtf` is missing for this work (expected: `SESSION_CONTEXT` `business_unit_id`
-   for reports, §6). Describe it; don't work around it inside `deevo_crm`.
-4. Where the `rpt.usp_crm_*` source lives, and the prepared change if it is here.
+3. Anything `mtf` is missing for this work. Describe it; don't work around it inside
+   `deevo_crm`.
+4. Any copies of the `rpt.usp_crm_*` procedures in `deevo_crm` (§6) and what you did with them.
 5. Existing ownership / transfer features that cross stores (§5.2).
 6. Test results on dev3.
 7. The frontend notes from §8.

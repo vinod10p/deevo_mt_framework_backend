@@ -106,14 +106,20 @@ def test_session_context_cleared_before_reuse(
     seeded: dict[str, object], single_conn_engine: Engine
 ) -> None:
     sql = "SELECT CAST(SESSION_CONTEXT(N'tenant_id') AS varchar(26)), " \
-          "CAST(SESSION_CONTEXT(N'user_id') AS varchar(26))"
+          "CAST(SESSION_CONTEXT(N'user_id') AS varchar(26)), " \
+          "CAST(SESSION_CONTEXT(N'business_unit_id') AS varchar(26))"
     with open_report_connection(
-        seeded["tenant_id"], TEST_USER_ID, engine=single_conn_engine  # type: ignore[arg-type]
+        seeded["tenant_id"], TEST_USER_ID,  # type: ignore[arg-type]
+        business_unit_id="BU1", engine=single_conn_engine,
     ) as conn:
-        assert tuple(conn.cursor().execute(sql).fetchone()) == (seeded["tenant_id"], TEST_USER_ID)
+        assert tuple(conn.cursor().execute(sql).fetchone()) == (
+            seeded["tenant_id"], TEST_USER_ID, "BU1"
+        )
 
     pooled = single_conn_engine.raw_connection()
     try:
-        assert tuple(pooled.driver_connection.cursor().execute(sql).fetchone()) == (None, None)
+        assert tuple(pooled.driver_connection.cursor().execute(sql).fetchone()) == (
+            None, None, None
+        )
     finally:
         pooled.close()
