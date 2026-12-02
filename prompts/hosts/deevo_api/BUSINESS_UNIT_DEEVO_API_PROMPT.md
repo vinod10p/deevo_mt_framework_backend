@@ -91,7 +91,8 @@ Set `{ENV}` to `deevo_app_dev3`.
 
 **dev3 does not have everything dev2 has yet.** These are **not** in dev3:
 
-- the `email`, `flow` and `wf` schemas;
+- the `email` and `flow` schemas (`wf` was added Dec 1, `sql/dev3_19_wf_schema.sql`; its code
+  changes are in `deevo_wf`, prompt `prompts/wf/BUSINESS_UNIT_DEEVO_WF_PROMPT.md`);
 - the six DeevoFlow `auth.*` tables;
 - the eight `email.*` triggers.
 
@@ -103,7 +104,10 @@ So on dev3:
 - CRM screens (through `deevo_crm`) work, store by store, once `deevo_api` runs the
   `deevo_crm` from §1 step 3. With an older `deevo_crm`, CRM inserts fail with a `NOT NULL`
   error on `business_unit_id`.
-- Anything in `deevo_api` that reads or writes the schemas above fails: mailboxes and workflow.
+- Anything in `deevo_api` that reads or writes the schemas above fails: mailboxes.
+- Workflow screens (through `deevo_wf`) work, store by store, once `deevo_api` runs a
+  `deevo_wf` updated by its prompt. With an older `deevo_wf`, workflow inserts fail with a
+  `NOT NULL` error on `business_unit_id`.
 
 **Before changing anything, list the `deevo_api` modules, routes and tests that touch those
 schemas, and report them.** The database migration for them is a separate task; do not create
@@ -259,7 +263,7 @@ own prompt; `deevo_api` only mounts its routers.
 
 ## 8. Out of scope
 
-React changes (`BUSINESS_UNIT_FRONTEND_PROMPT.md`), migrating the `email` / `flow` / `wf`
+React changes (`BUSINESS_UNIT_FRONTEND_PROMPT.md`), migrating the `email` / `flow`
 schemas to dev3, adding `business_unit_id` to `deevo_api`'s own tables, any change inside
 `deevo_crm` (report CRM bugs to the user instead), and any change inside
 `deevo_mt_framework_backend`, including the CRM report procedures and a Store column in CRM
