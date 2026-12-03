@@ -4,21 +4,28 @@ Written Dec 2, 2026 (evening) for Dec 3. Design and history:
 [`sql/business_unit_database_design.md`](../sql/business_unit_database_design.md).
 
 **Where things stand:** every dev2 schema is in `deevo_app_dev3` with business units (checked
-Dec 2: no dev2 table, view, procedure, function or trigger is missing). `deevo_crm`, `deevo_wf`,
-`deevo_integration` and `deevo_api` have their store changes committed (`1201` / `1202`).
-What is left is mostly code, one cutover, and decisions.
+Dec 2: no dev2 table, view, procedure, function or trigger is missing). The store work is merged
+into `main` and pushed in `deevo_mt_framework_backend`, `deevo_api`, `deevo_crm`, `deevo_wf`,
+`deevo_integration` and `deevoflow_react` (checked Dec 2, 21:30: nothing uncommitted, local and
+remote `main` equal, `migration/crm` and `dev/bu` fully merged). What is left is mostly code,
+one cutover, and decisions.
 
 ---
 
-## 1. Commit today's work (first thing)
+## 1. Commit the rest (first thing)
+
+✅ Done Dec 2: `deevo_mt_framework_backend` (`594fbfb` 1202b, with `dev3_20`, `dev3_21`, both
+prompts, the design doc and this file), `deevo_api`, `deevo_crm`, `deevo_wf`,
+`deevo_integration`, `deevoflow_react` — all on `main`, pushed.
+
+Still only on this Mac:
 
 | Repo · branch | Uncommitted |
 |---|---|
-| `deevo_mt_framework_backend` · `migration/crm` | `sql/dev3_20_integration_schema.sql`, `sql/dev3_21_email_schema.sql`, `prompts/integration/`, `prompts/email/`, `docs/BUSINESS_UNIT_PENDING_TASKS.md`, `sql/business_unit_database_design.md` |
-| `deevoemail` · `feature/business-unit` | Work in progress (§2): 8 models, worker services, `sync_state_repo.py`, tests, `.env.example`, `prompt/` |
+| `deevoemail` · `feature/business-unit` | Work in progress (§2): 8 models, worker services, `sync_state_repo.py`, tests, `.env.example`, `prompt/` (17 files) |
+| `databbase_sql` | 4 files |
 | `deevoflow_backend` · `migration` | 3 untracked docs (unrelated to stores) |
-
-Both dev3 scripts are already applied to `deevo_app_dev3`; committing only records them.
+| `deevoflow_mcp_server` | 1 file |
 
 ---
 
@@ -75,14 +82,14 @@ returns the channel's store). Check against the updated prompt
 | Store column in CRM reports | `dev3_18` left output columns unchanged; a Store column needs `rpt.report_column` rows |
 | Mailbox removal | §3 step 2 |
 | Small fix | `dev3_19` validation uses `SUM(IIF(...))`, which is NULL for an empty table; `dev3_20` / `dev3_21` use `COUNT(*) - COUNT(u.tenant_id)`. Harmless today (every `wf` table has rows) |
-| Merge `migration/crm` → `main` | `migration/crm` already contains `dev/bu`. `deevo_api`'s prompt names `migration/crm`; update the pins when merged |
+| Merge `migration/crm` → `main` | ✅ Done Dec 2 in all six repos. Work on `main` from now on; `deevo_api`'s prompt and the design doc still name `migration/crm` as the branch to install from — read that as `main` |
 
 ## 6. Apps and other services
 
 | Repo | Task |
 |---|---|
 | `deevo_admin` (branch `260824`) | No business unit code yet: business unit (store) admin screen (`/tenant/{tenant_id}/business-units`), and the optional **Store** on the mailbox form (email prompt §8) |
-| `deevoflow_react` (`migration/crm`) | Store work present (17 files). Re-check against [`BUSINESS_UNIT_FRONTEND_PROMPT.md`](../prompts/tenant/BUSINESS_UNIT_FRONTEND_PROMPT.md) and the frontend notes from the crm / wf / integration reports (`business_unit_id` on responses; two WhatsApp threads per customer when two stores' numbers are used) |
+| `deevoflow_react` (`main`; the checkout is still on `migration/crm`, same commit) | Store work present (17 files). Re-check against [`BUSINESS_UNIT_FRONTEND_PROMPT.md`](../prompts/tenant/BUSINESS_UNIT_FRONTEND_PROMPT.md) and the frontend notes from the crm / wf / integration reports (`business_unit_id` on responses; two WhatsApp threads per customer when two stores' numbers are used) |
 | `deevoflow_mcp_server` | Own database `deevo_mcp_server`, but reads the app database via `DEEVO_APP_DATABASE=deevo_app_dev2` (`tenant.tenant_account.account_code`). Repoint to `deevo_app_dev3` at cutover; check its queries still work (no store change expected: customers are at the root) |
 | `deevoflow_backend` (`migration`) | `.env` still on `deevo_app_dev2`, no store code. Decide: retire (replaced by `deevo_api`) or repoint and update — see `prompts/hosts/deevoflow/deevoflow_backend_migration.md` |
 
@@ -135,12 +142,13 @@ the old Mac is deleted.
 
 Every commit is already on a remote. Still only on this Mac (checked Dec 2):
 
-- **Uncommitted work:** `deevoemail` (17 files), `deevo_mt_framework_backend` (6),
-  `databbase_sql` (4), `deevoflow_backend` (3), `deevoflow_mcp_server` (1). Commit and push.
+- **Uncommitted work:** `deevoemail` (17 files), `databbase_sql` (4), `deevoflow_backend` (3),
+  `deevoflow_mcp_server` (1). Commit and push. (The six repos in §1 are done.)
 - **Branches with no remote copy** (commits are on the remote, names are not): `deevoemail`
-  `feature/business-unit`, `migration/crm`, `260812`; `deevo_crm` and `deevo_wf` `dev/bu`;
-  `deevoflow_react` `migration/crm`; `deevoflow_backend` `feature/sms`, `migration`;
-  `deevoflow_mcp_server` `worktree-vast-orbiting-naur` (old Claude worktree, probably delete).
+  `feature/business-unit`, `migration/crm`, `260812`; `deevoflow_backend` `feature/sms`,
+  `migration`; `deevoflow_mcp_server` `worktree-vast-orbiting-naur` (old Claude worktree,
+  probably delete). `dev/bu` in `deevo_crm` / `deevo_wf` and `migration/crm` in
+  `deevoflow_react` are merged into `main`, so their names need not be kept.
 - **Copy to the new Mac** (encrypted USB or AirDrop; not email or a plain cloud folder):
 
 | What | Where |
@@ -181,8 +189,9 @@ Then: Claude, Codex, FortiClient, OpenVPN Connect, Microsoft Teams, Sourcetree.
 ### 9.3 New Mac: restore
 
 - Same username and path: `vinod`, `~/deevoprojects2` (Claude files its memory by folder path).
-- Clone each repo onto today's branch: `migration/crm` in most; `deevoemail`
-  `feature/business-unit`; `deevo_admin` `260824`; `deevoflow_backend` `migration`.
+- Clone each repo onto its working branch: `main` for `deevo_mt_framework_backend`,
+  `deevo_api`, `deevo_crm`, `deevo_wf`, `deevo_integration`, `deevoflow_react`;
+  `deevoemail` `feature/business-unit`; `deevo_admin` `260824`; `deevoflow_backend` `migration`.
 - Put back `.env` files, `~/.ssh` (`chmod 600` the private keys), the `~/.zshrc` exports, and
   git config (`user.name vinod`, `user.email`, `core.autocrlf input`).
 - Claude memory into the matching `~/.claude/projects/` folder.
@@ -223,7 +232,7 @@ Then: Claude, Codex, FortiClient, OpenVPN Connect, Microsoft Teams, Sourcetree.
 
 ## Suggested order for Dec 3
 
-1. Commit and push (§1, and the branches in §9.1 before moving Macs).
+1. Commit and push the rest (§1, and the branches in §9.1 before moving Macs).
 2. Finish `deevoemail` (§2), then the mailbox cutover (§3) — it unblocks mailbox setup on dev3.
 3. Confirm `deevo_integration` (§4).
 4. Decide `deevoflow_backend` and repoint `deevoflow_mcp_server` (§6, §7).
