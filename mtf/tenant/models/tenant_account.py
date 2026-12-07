@@ -32,13 +32,16 @@ class TenantAccount(StandardColumnsMixin, Base):
     tenant_id: Mapped[str] = ulid(TENANT_FK)
     business_unit_id: Mapped[str] = ulid()
     account_code: Mapped[str] = mapped_column(String(26), nullable=False)
-    account_type: Mapped[str] = mapped_column(Unicode(50), nullable=False)
+    # CHECK (dev3_22): customer, vendor, employee
+    account_type: Mapped[str] = mapped_column(String(20), nullable=False)
     name: Mapped[str] = mapped_column(Unicode(255), nullable=False)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     website: Mapped[str | None] = mapped_column(String(500), nullable=True)
     custom_fields: Mapped[str | None] = mapped_column(UnicodeText, nullable=True)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default=text("'active'"))
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default=text("'active'")
+    )  # CK: active, inactive, on_hold
 
     def __repr__(self) -> str:
         return (

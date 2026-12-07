@@ -1,4 +1,8 @@
 /*
+    SUPERSEDED by dev3_23_wf_schema_v2.sql (Dec 6, 2026). dev3_23 drops and recreates the wf
+    tables for the v2 engine. Do not run this script again.
+*/
+/*
     dev3_19_wf_schema.sql
     Database: deevo_app_dev3 (reads deevo_app_dev2 on the same server)
     Requires: dev3_10 (ROOT + MAIN units), dev3_17 (crm, for instances linked to CRM records)

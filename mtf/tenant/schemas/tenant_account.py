@@ -7,7 +7,9 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+#: Same values as the CHECK constraints in sql/dev3_22_tenant_account_checks.sql.
 AccountType = Literal["customer", "vendor", "employee"]
+AccountStatus = Literal["active", "inactive", "on_hold"]
 
 
 class TenantAccountCreate(BaseModel):
@@ -21,7 +23,7 @@ class TenantAccountCreate(BaseModel):
     phone: Annotated[str | None, Field(max_length=50)] = None
     website: Annotated[str | None, Field(max_length=500)] = None
     custom_fields: str | None = None
-    status: Annotated[str | None, Field(max_length=20)] = None
+    status: AccountStatus | None = None
 
 
 class TenantAccountUpdate(BaseModel):
@@ -38,7 +40,7 @@ class TenantAccountUpdate(BaseModel):
     phone: Annotated[str | None, Field(max_length=50)] = None
     website: Annotated[str | None, Field(max_length=500)] = None
     custom_fields: str | None = None
-    status: Annotated[str | None, Field(max_length=20)] = None
+    status: AccountStatus | None = None
     is_active: bool | None = None
     is_deleted: bool | None = None
     deleted_by: Annotated[str | None, Field(max_length=26)] = None

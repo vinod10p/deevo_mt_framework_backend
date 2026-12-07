@@ -92,3 +92,7 @@ Answering these three settles the order of work within Phases 1 to 3.
 - [ ] **Which application adopts the framework first: DeevoAgent, the jewelry ERP, or a new one?** That application's needs set the order inside Phase 1.
 - [ ] **Do any customers need SSO soon?** If so, move OIDC SSO into Phase 1.
 - [ ] **Will tenants be billed by usage?** If so, add metering hooks in Phase 1. Retrofitting them later means revisiting every feature.
+
+## Decisions
+
+- [x] **Database: stay on SQL Server, not PostgreSQL** (Dec 4, 2026). PostgreSQL was considered for lower cost, native row-level security and pgvector. Staying on SQL Server keeps the T-SQL `rpt` procedures, `SESSION_CONTEXT`, `rowversion` and the `sql/` scripts as they are, avoids a migration across every repo that shares the database, and uses existing SQL Server expertise. Performance was not a deciding factor: both engines are comparable for this workload, and SQL Server's columnstore is an advantage for reporting. If vector search is needed later, use Azure SQL's native vector type.
